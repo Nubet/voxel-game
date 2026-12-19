@@ -93,6 +93,35 @@ class GreedyMesherTest {
     }
 
     @Test
+    void eachNeighborCanCoverOneCornerOfAFullFaceWithoutMaskingOtherFaces() {
+        ChunkSnapshot solid = Chunk.uniform(BlockId.STONE).snapshot();
+        for (int[] normal : VisibleFaceMesher.NORMALS) {
+            Chunk neighbor = new Chunk();
+            neighbor.set(normal[0] < 0 ? 15 : 0, normal[1] < 0 ? 15 : 0, normal[2] < 0 ? 15 : 0, BlockId.STONE);
+            var slots = new ChunkSnapshot[27];
+            slots[BlockNeighborhood.slot(0, 0, 0)] = solid;
+            slots[BlockNeighborhood.slot(normal[0], normal[1], normal[2])] = neighbor.snapshot();
+            var neighborhood = new BlockNeighborhood(slots);
+            assertEquals(
+                    surfaces(baseline.mesh(solid, neighborhood, 0, 0, 0)),
+                    surfaces(greedy.mesh(solid, neighborhood, 0, 0, 0)));
+        }
+    }
+
+    @Test
+    void sparseSlicesCannotMergeThroughHolesOrReuseAnEarlierMaterial() {
+        var chunk = new Chunk();
+        for (int y = 0; y < Chunk.SIZE; y++)
+            for (int z = 0; z < Chunk.SIZE; z++)
+                for (int x = 0; x < Chunk.SIZE; x++) {
+                    if (y % 3 == 0 && (x + z) % 5 != 0) chunk.set(x, y, z, BlockId.STONE);
+                }
+        mesh(Chunk.uniform(BlockId.STONE));
+        assertEquals(surfaces(meshWith(baseline, chunk)), surfaces(meshWith(greedy, chunk)));
+        assertEquals(0, mesh(new Chunk()).vertexCount());
+    }
+
+    @Test
     void singleBlockMatchesBaselineVertexPositions() {
         Chunk chunk = new Chunk();
         chunk.set(3, 4, 5, BlockId.STONE);
