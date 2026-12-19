@@ -98,7 +98,8 @@ public final class GameLoop {
 
     private static final double MAX_DELTA_SECONDS = .1;
     private static final long FAR_UPLOAD_BYTES = 2L * 1024 * 1024;
-    private static final long FAR_UPLOAD_NANOS = 1_000_000;
+    static final long NEAR_UPLOAD_NANOS = 2_000_000;
+    static final long FAR_UPLOAD_NANOS = 1_000_000;
     // Far terrain is clipped inside the near area, which is at least two chunks wide, so its near plane can sit far
     // out for depth precision.
 
@@ -565,7 +566,7 @@ public final class GameLoop {
             }
             if (driver != null) driver.update(runtime, state, camera);
             profiler.mark(Segment.RECONCILE);
-            var uploads = renderer.processUploads(4L * 1024 * 1024, 2_000_000, result -> {
+            var uploads = renderer.processUploads(4L * 1024 * 1024, NEAR_UPLOAD_NANOS, result -> {
                 var current = runtime.frame();
                 return current != null && current.isCurrent(result);
             });

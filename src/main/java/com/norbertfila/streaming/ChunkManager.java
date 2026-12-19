@@ -33,7 +33,7 @@ import java.util.logging.Logger;
 public final class ChunkManager implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(ChunkManager.class.getName());
     private static final int TASK_QUEUE_CAPACITY = 128;
-    private static final int READY_QUEUE_CAPACITY = 128;
+    public static final int READY_QUEUE_CAPACITY = 128;
     public static final int RESULTS_PER_UPDATE = 128;
     /**
      * Chunks stay loaded this many columns past the render distance, so walking back and forth across the edge does

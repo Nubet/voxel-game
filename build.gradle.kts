@@ -355,7 +355,7 @@ spotless {
 
 tasks.register<JavaExec>("benchmarkGame") {
     group = "verification"
-    description = "Runs the scripted production-game benchmark (-Pscenes, -Prd, -Pfar, -Plabel)."
+    description = "Runs the OpenGL benchmark hidden and uncapped by default (-Pscenes, -Prd, -Pfar, -Pfps, -PshowWindow)."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("com.norbertfila.Main")
     doFirst {
@@ -373,6 +373,8 @@ tasks.register<JavaExec>("benchmarkGame") {
     systemProperty("voxel.benchmark.rd", findProperty("rd") ?: "8")
     systemProperty("voxel.benchmark.label", findProperty("label") ?: "unlabeled")
     systemProperty("voxel.benchmark.gpuTimers", findProperty("gpuTimers") ?: "true")
+    findProperty("showWindow")?.let { systemProperty("voxel.benchmark.showWindow", it) }
+    findProperty("fps")?.let { systemProperty("voxel.benchmark.fps", it) }
     findProperty("seconds")?.let { systemProperty("voxel.benchmark.seconds", it) }
     findProperty("genWorkers")?.let { systemProperty("voxel.benchmark.genWorkers", it) }
     findProperty("meshWorkers")?.let { systemProperty("voxel.benchmark.meshWorkers", it) }
