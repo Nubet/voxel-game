@@ -20,12 +20,21 @@ public record LandscapeSample(
                 || !unit(elevation)) throw new IllegalArgumentException("Invalid landscape sample");
     }
 
-    LandscapeSample blend(LandscapeSample other, double weight) {
+    static LandscapeSample interpolate(
+            LandscapeSample a, LandscapeSample b, LandscapeSample c, LandscapeSample d, double x, double z) {
         return new LandscapeSample(
-                mix(classicness, other.classicness, weight), mix(trees, other.trees, weight),
-                mix(vegetation, other.vegetation, weight), mix(flowers, other.flowers, weight),
-                mix(hills, other.hills, weight), mix(mountains, other.mountains, weight),
-                mix(warp, other.warp, weight), mix(elevation, other.elevation, weight));
+                interpolate(a.classicness, b.classicness, c.classicness, d.classicness, x, z),
+                interpolate(a.trees, b.trees, c.trees, d.trees, x, z),
+                interpolate(a.vegetation, b.vegetation, c.vegetation, d.vegetation, x, z),
+                interpolate(a.flowers, b.flowers, c.flowers, d.flowers, x, z),
+                interpolate(a.hills, b.hills, c.hills, d.hills, x, z),
+                interpolate(a.mountains, b.mountains, c.mountains, d.mountains, x, z),
+                interpolate(a.warp, b.warp, c.warp, d.warp, x, z),
+                interpolate(a.elevation, b.elevation, c.elevation, d.elevation, x, z));
+    }
+
+    private static double interpolate(double a, double b, double c, double d, double x, double z) {
+        return mix(mix(a, b, x), mix(c, d, x), z);
     }
 
     private static double mix(double a, double b, double weight) {

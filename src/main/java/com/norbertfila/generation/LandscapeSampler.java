@@ -10,7 +10,7 @@ public final class LandscapeSampler {
     private final Noise2D vegetation;
     private final Noise2D flowers;
     private final Noise2D relief;
-    private final GenerationCache<LandscapeSample> samples = new GenerationCache<>(4096);
+    private final SampleGrid<LandscapeSample> samples = new SampleGrid<>(64);
 
     public LandscapeSampler(long seed, LandscapeConfig config) {
         this.config = Objects.requireNonNull(config);
@@ -31,11 +31,14 @@ public final class LandscapeSampler {
         int gx = (int) Math.floor(x / GRID_SIZE), gz = (int) Math.floor(z / GRID_SIZE);
         double tx = (x - (double) gx * GRID_SIZE) / GRID_SIZE;
         double tz = (z - (double) gz * GRID_SIZE) / GRID_SIZE;
-        return grid(gx, gz).blend(grid(gx + 1, gz), tx).blend(grid(gx, gz + 1).blend(grid(gx + 1, gz + 1), tx), tz);
+        return LandscapeSample.interpolate(
+                grid(gx, gz), grid(gx + 1, gz), grid(gx, gz + 1), grid(gx + 1, gz + 1), tx, tz);
     }
 
     private LandscapeSample grid(int x, int z) {
-        return samples.get(x, z, () -> resolve((double) x * GRID_SIZE, (double) z * GRID_SIZE));
+        var existing = samples.get(x, z);
+        if (existing != null) return existing;
+        return samples.put(x, z, resolve((double) x * GRID_SIZE, (double) z * GRID_SIZE));
     }
 
     private LandscapeSample resolve(double x, double z) {
