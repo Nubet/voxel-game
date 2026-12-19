@@ -83,6 +83,19 @@ class GreedyMesherEquivalenceTest {
     }
 
     @Test
+    void changingFluidDensityAndHeightOnTheSameWorkerMatchesTheReference() {
+        var position = new ChunkPos(-3, 0, 4);
+        for (int count : new int[] {1, 64, 65, 900, 20, 4096, 3}) {
+            var chunk = new Chunk();
+            for (int cell = 0; cell < count; cell++) {
+                int index = cell * 37 % Chunk.BLOCK_BYTES;
+                chunk.set(index & 15, index >> 8, (index >> 4) & 15, BlockId.WATER, (byte) (cell % 9));
+            }
+            assertSame(BlockNeighborhood.centerOnly(chunk.snapshot()), position);
+        }
+    }
+
+    @Test
     void workersMeshConcurrentlyWithoutSharingScratch() throws Exception {
         Random random = new Random(7);
         List<BlockNeighborhood> neighborhoods = new ArrayList<>();
