@@ -11,14 +11,15 @@ import com.norbertfila.world.RenderLayer;
 import java.util.Arrays;
 
 /**
- * Merges coplanar visible cube faces of the same block into rectangles. Works on a per-thread scratch: the chunk is
- * copied into a padded grid with one layer of each face neighbor, so visibility tests are plain array reads and a
- * mesh allocates only its final vertex array.
+ * Merges coplanar faces of the same material into rectangles. Per-worker row masks cull hidden faces before
+ * computing textures and tints. Only the finished mesh leaves the worker's scratch space.
  */
 public final class GreedyMesher implements ChunkMesher {
 
     private static final int S = Chunk.SIZE;
     private static final int P = S + 2;
+    private static final int SNOWY_SIDE = 1 << 13;
+    private static final QuadMesh EMPTY = QuadMesh.empty(QuadMesh.Format.SOLID);
     private static final int[] U_AXIS = {2, 2, 2, 2, 0, 0};
     private static final int[] U_SIGN = {1, -1, -1, 1, -1, 1};
     private static final int[] V_AXIS = {1, 1, 0, 0, 1, 1};
@@ -83,14 +84,14 @@ public final class GreedyMesher implements ChunkMesher {
     }
 
     private static Scratch build(
-            ChunkSnapshot snapshot, BlockNeighborhood neighborhood, boolean excludeWater, boolean singleLayer) {
+            ChunkSnapshot snapshot, BlockNeighborhood neighborhood, boolean excludeFluids, boolean singleLayer) {
         Scratch scratch = SCRATCH.get();
         scratch.reset(singleLayer);
-        scratch.load(snapshot, neighborhood, excludeWater ? SOLID_CUBE : CUBE);
+        scratch.load(snapshot, neighborhood, excludeFluids ? SOLID_CUBE : CUBE);
         scratch.findFaces();
         for (int face = 0; face < 6; face++) meshFace(scratch, face, snapshot);
-        if (scratch.hasDecorations) appendDecorations(scratch);
-        if (scratch.hasPlants) appendCrossPlants(scratch, snapshot);
+        appendDecorations(scratch);
+        appendCrossPlants(scratch, snapshot);
         return scratch;
     }
 
@@ -99,7 +100,7 @@ public final class GreedyMesher implements ChunkMesher {
         int[] mask = scratch.mask;
         int[] cell = scratch.cell;
         byte[] grid = scratch.grid;
-        boolean vertical = face == 2 || face == 3;
+        boolean cap = face == 2 || face == 3;
         for (int depth = 0; depth < S; depth++) {
             int start = depth * S;
             int active = 0;
@@ -110,25 +111,24 @@ public final class GreedyMesher implements ChunkMesher {
                     cell(face, depth, u, v, cell);
                     int index = padded(cell[0], cell[1], cell[2]);
                     byte block = grid[index];
-                    if ((block == BlockId.ICE || BlockId.isFluid(block) || vertical && block == BlockId.CACTUS)
+                    if ((block == BlockId.ICE || BlockId.isFluid(block) || cap && block == BlockId.CACTUS)
                             && grid[index + NEIGHBOR_STEP[face]] == block) {
                         bits &= ~(1 << u);
                         continue;
                     }
                     int id = Byte.toUnsignedInt(block);
                     int tint = TINTED[face][id] ? snapshot.tintIndex(cell[0], cell[2]) : 0;
-                    boolean snowySide =
-                            block == BlockId.GRASS && !vertical && grid[index + P * P] == BlockId.SNOW_LAYER;
-                    mask[v * S + u] = id | tint << 8 | (snowySide ? 1 << 13 : 0);
+                    boolean snowySide = block == BlockId.GRASS && !cap && grid[index + P * P] == BlockId.SNOW_LAYER;
+                    mask[v * S + u] = id | tint << 8 | (snowySide ? SNOWY_SIDE : 0);
                 }
                 rows[start + v] = bits;
                 active |= bits;
             }
-            if (active != 0) mergeSlice(scratch, face, depth, vertical);
+            if (active != 0) mergeSlice(scratch, face, depth, cap);
         }
     }
 
-    private static void mergeSlice(Scratch scratch, int face, int depth, boolean vertical) {
+    private static void mergeSlice(Scratch scratch, int face, int depth, boolean cap) {
         int[] rows = scratch.visible[face];
         int[] mask = scratch.mask;
         int start = depth * S;
@@ -143,7 +143,7 @@ public final class GreedyMesher implements ChunkMesher {
                 int span = ((1 << width) - 1) << u;
                 rows[start + v] &= ~span;
                 int height = 1;
-                if (vertical || FULL_HEIGHT[id]) {
+                if (cap || FULL_HEIGHT[id]) {
                     while (v + height < S
                             && (rows[start + v + height] & span) == span
                             && rowMatches(mask, material, u, v + height, width)) {
@@ -152,7 +152,7 @@ public final class GreedyMesher implements ChunkMesher {
                     }
                 }
                 cell(face, depth, u, v, scratch.cell);
-                emitQuad(scratch, face, (byte) id, width, height, (material >>> 8) & 31, (material & (1 << 13)) != 0);
+                emitQuad(scratch, face, material, width, height);
             }
         }
     }
@@ -167,63 +167,62 @@ public final class GreedyMesher implements ChunkMesher {
         return ((y + 1) * P + z + 1) * P + x + 1;
     }
 
-    private static boolean rowMatches(int[] mask, int block, int start, int row, int width) {
-        for (int u = start; u < start + width; u++) if (mask[row * S + u] != block) return false;
+    private static boolean rowMatches(int[] mask, int material, int start, int row, int width) {
+        for (int u = start; u < start + width; u++) if (mask[row * S + u] != material) return false;
         return true;
     }
 
-    private static void emitQuad(
-            Scratch scratch, int face, byte block, int width, int height, int tint, boolean snowySide) {
-        int id = Byte.toUnsignedInt(block);
+    private static void emitQuad(Scratch scratch, int face, int material, int width, int height) {
+        int id = material & 255;
         IntList out = scratch.layer(LAYER[id]);
         int[] cell = scratch.cell;
         int[] corner = VisibleFaceMesher.FACES[face][0];
         out.add(QuadCodec.solidPosition(
                 cell[0] + corner[0], cell[1] + corner[1], cell[2] + corner[2], face, width, height, false));
-        int top = TOP[id];
-        int texture = snowySide ? BlockRegistry.SNOWY_GRASS_SIDE_TEXTURE : TEXTURE[id][face] | tint << 8;
-        out.add(QuadCodec.solidMaterial(texture, id) | top << 24);
+        int texture = (material & SNOWY_SIDE) != 0
+                ? BlockRegistry.SNOWY_GRASS_SIDE_TEXTURE
+                : TEXTURE[id][face] | (material & (31 << 8));
+        out.add(QuadCodec.solidMaterial(texture, id) | TOP[id] << 24);
     }
 
     private static void appendCrossPlants(Scratch scratch, ChunkSnapshot snapshot) {
         IntList out = scratch.layer(RenderLayer.CUTOUT.ordinal());
-        byte[] grid = scratch.grid;
-        for (int y = 0; y < S; y++)
-            for (int z = 0; z < S; z++)
-                for (int x = 0; x < S; x++) {
-                    int id = Byte.toUnsignedInt(grid[padded(x, y, z)]);
-                    if (!CROSS[id]) continue;
-                    int material = QuadCodec.solidMaterial(TEXTURE[id][0] | snapshot.tintIndex(x, z) << 8, id);
-                    for (int plane : new int[] {QuadCodec.CROSS_PLANE_A, QuadCodec.CROSS_PLANE_B})
-                        for (boolean back : new boolean[] {false, true}) {
-                            out.add(QuadCodec.solidPosition(x, y, z, plane, 1, 1, back));
-                            out.add(material);
-                        }
+        for (int row = 0; row < S * S; row++) {
+            int y = row / S, z = row % S;
+            for (int bits = scratch.plants[row]; bits != 0; bits &= bits - 1) {
+                int x = Integer.numberOfTrailingZeros(bits);
+                int id = Byte.toUnsignedInt(scratch.grid[padded(x, y, z)]);
+                int material = QuadCodec.solidMaterial(TEXTURE[id][0] | snapshot.tintIndex(x, z) << 8, id);
+                for (int plane = QuadCodec.CROSS_PLANE_A; plane <= QuadCodec.CROSS_PLANE_B; plane++) {
+                    out.add(QuadCodec.solidPosition(x, y, z, plane, 1, 1, false));
+                    out.add(material);
+                    out.add(QuadCodec.solidPosition(x, y, z, plane, 1, 1, true));
+                    out.add(material);
                 }
+            }
+        }
     }
 
     private static void appendDecorations(Scratch scratch) {
         IntList out = scratch.layer(RenderLayer.CUTOUT.ordinal());
-        for (int y = 0; y < S; y++)
-            for (int z = 0; z < S; z++)
-                for (int x = 0; x < S; x++) {
-                    byte block = scratch.grid[padded(x, y, z)];
-                    int geometry = GEOMETRY[Byte.toUnsignedInt(block)];
-                    if (geometry == 0) continue;
-                    var definition = BlockRegistry.DEFAULT.definition(block);
-                    for (int face = 0; face < 6; face++) {
-                        if (geometry <= 4 && (geometry <= 2 ? face >= 2 : face < 4)) continue;
-                        int[] corner = VisibleFaceMesher.FACES[face][0];
-                        out.add(QuadCodec.solidPosition(
-                                x + corner[0], y + corner[1], z + corner[2], face, 1, 1, false));
-                        out.add(QuadCodec.solidMaterial(definition.textureLayer(face), Byte.toUnsignedInt(block))
-                                | geometry << 27);
-                    }
+        for (int row = 0; row < S * S; row++) {
+            int y = row / S, z = row % S;
+            for (int bits = scratch.decorations[row]; bits != 0; bits &= bits - 1) {
+                int x = Integer.numberOfTrailingZeros(bits);
+                int id = Byte.toUnsignedInt(scratch.grid[padded(x, y, z)]);
+                int geometry = GEOMETRY[id];
+                for (int face = 0; face < 6; face++) {
+                    if (geometry <= 4 && (geometry <= 2 ? face >= 2 : face < 4)) continue;
+                    int[] corner = VisibleFaceMesher.FACES[face][0];
+                    out.add(QuadCodec.solidPosition(x + corner[0], y + corner[1], z + corner[2], face, 1, 1, false));
+                    out.add(QuadCodec.solidMaterial(TEXTURE[id][face], id) | geometry << 27);
                 }
+            }
+        }
     }
 
     /** Per-thread working memory. Nothing in it escapes a meshing call except the arrays built from it. */
-    static final class Scratch {
+    private static final class Scratch {
         private final byte[] grid = new byte[P * P * P];
         private final int[] mask = new int[S * S];
         // A row holds the x bits for one (y,z). Blockers also include one bit on each side.
@@ -231,8 +230,8 @@ public final class GreedyMesher implements ChunkMesher {
         private final int[] cubes = new int[P * P];
         private final int[] cactus = new int[P * P];
         private final int[][] visible = new int[6][S * S];
-        private boolean hasDecorations;
-        private boolean hasPlants;
+        private final int[] decorations = new int[S * S];
+        private final int[] plants = new int[S * S];
         private final int[] cell = new int[3];
         private final IntList[] layers = {new IntList(), new IntList(), new IntList()};
         private boolean singleLayer;
@@ -243,37 +242,52 @@ public final class GreedyMesher implements ChunkMesher {
         }
 
         private void load(ChunkSnapshot center, BlockNeighborhood neighborhood, int[] drawable) {
-            hasDecorations = false;
-            hasPlants = false;
-            for (int y = -1; y <= S; y++) {
-                for (int z = -1; z <= S; z++) {
+            for (int a = 0; a < S; a++) {
+                loadBorder(neighborhood, -1, a);
+                loadBorder(neighborhood, S, a);
+                loadBorder(neighborhood, a, -1);
+                loadBorder(neighborhood, a, S);
+            }
+            for (int y = 0; y < S; y++) {
+                for (int z = 0; z < S; z++) {
                     int i = (y + 1) * P + z + 1;
-                    boolean inside = y >= 0 && y < S && z >= 0 && z < S;
-                    ChunkSnapshot source = inside ? center : neighborhood.chunkAt(0, y, z);
-                    int occupied = 0, render = 0, stems = 0;
-                    int ly = Math.floorMod(y, S), lz = Math.floorMod(z, S);
+                    int occupied = 0, render = 0, stems = 0, crosses = 0, models = 0;
                     for (int x = 0; x < S; x++) {
-                        byte block = source == null ? BlockId.AIR : source.get(x, ly, lz);
+                        byte block = center.get(x, y, z);
                         grid[i * P + x + 1] = block;
+                        if (block == BlockId.AIR) continue;
                         int id = Byte.toUnsignedInt(block);
                         occupied |= OCCLUDES[id] << (x + 1);
-                        if (!inside) continue;
                         render |= drawable[id] << x;
                         if (block == BlockId.CACTUS) stems |= 1 << x;
-                        hasDecorations |= GEOMETRY[id] != 0;
-                        hasPlants |= CROSS[id];
+                        if (GEOMETRY[id] != 0) models |= 1 << x;
+                        if (CROSS[id]) crosses |= 1 << x;
                     }
-                    if (inside) {
-                        byte left = neighborhood.block(-1, y, z), right = neighborhood.block(S, y, z);
-                        grid[i * P] = left;
-                        grid[i * P + S + 1] = right;
-                        occupied |= OCCLUDES[Byte.toUnsignedInt(left)] | OCCLUDES[Byte.toUnsignedInt(right)] << (S + 1);
-                        cubes[i] = render;
-                        cactus[i] = stems;
-                    }
-                    blockers[i] = occupied;
+                    byte left = neighborhood.block(-1, y, z), right = neighborhood.block(S, y, z);
+                    grid[i * P] = left;
+                    grid[i * P + S + 1] = right;
+                    blockers[i] = occupied
+                            | OCCLUDES[Byte.toUnsignedInt(left)]
+                            | OCCLUDES[Byte.toUnsignedInt(right)] << (S + 1);
+                    cubes[i] = render;
+                    cactus[i] = stems;
+                    plants[y * S + z] = crosses;
+                    decorations[y * S + z] = models;
                 }
             }
+        }
+
+        private void loadBorder(BlockNeighborhood neighborhood, int y, int z) {
+            ChunkSnapshot neighbor = neighborhood.chunkAt(0, y, z);
+            int i = (y + 1) * P + z + 1;
+            int ly = Math.floorMod(y, S), lz = Math.floorMod(z, S);
+            int occupied = 0;
+            for (int x = 0; x < S; x++) {
+                byte block = neighbor == null ? BlockId.AIR : neighbor.get(x, ly, lz);
+                grid[i * P + x + 1] = block;
+                occupied |= OCCLUDES[Byte.toUnsignedInt(block)] << (x + 1);
+            }
+            blockers[i] = occupied;
         }
 
         // Project six visibility tests per x row into the mesher's (depth,v) rows of u bits.
@@ -310,7 +324,9 @@ public final class GreedyMesher implements ChunkMesher {
         }
 
         private QuadMesh quads() {
-            int[] records = new int[layers[0].size() + layers[1].size() + layers[2].size()];
+            int size = layers[0].size() + layers[1].size() + layers[2].size();
+            if (size == 0) return EMPTY;
+            int[] records = new int[size];
             int offset = 0;
             for (IntList layer : layers) {
                 layer.copyTo(records, offset);
