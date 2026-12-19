@@ -18,6 +18,8 @@ final class RegionalHydrology {
     private static final int TILE_SIZE = 64;
     private static final int TILES = REGION_SIZE / TILE_SIZE;
     private final GenerationCache<Plan> regions = new GenerationCache<>(128);
+    // A tile and its halo usually touch one to four regions. Keep repeated samples off the planning lock.
+    private final SampleGrid<Plan> nearbyPlans = new SampleGrid<>(4);
 
     RegionalHydrology(long seed, int seaLevel, int maxHeight, DoubleBinaryOperator elevation) {
         this.seed = seed;
@@ -32,33 +34,53 @@ final class RegionalHydrology {
 
     Sample sample(double x, double z, double ground, boolean rivers) {
         int rx = (int) Math.floor(x / REGION_SIZE), rz = (int) Math.floor(z / REGION_SIZE);
-        Sample result = null;
-        double height = ground;
-        double widthScale = 1 + .2 * Math.sin(x * .025 + Math.sin(z * .017));
-        Plan plan = regions.get(rx, rz, () -> plan(rx, rz));
+        Plan plan = nearbyPlans.get(rx, rz);
+        if (plan == null) plan = nearbyPlans.put(rx, rz, regions.get(rx, rz, () -> plan(rx, rz)));
         int tx = (int) Math.floor((x - (double) rx * REGION_SIZE) / TILE_SIZE);
         int tz = (int) Math.floor((z - (double) rz * REGION_SIZE) / TILE_SIZE);
-        if (rivers)
-            for (Reach reach : plan.tiles().get(tz * TILES + tx)) {
+
+        double height = ground, selectedHeight = ground;
+        double proximity = Double.POSITIVE_INFINITY;
+        int waterLevel = seaLevel;
+        WaterKind kind = WaterKind.OCEAN;
+        if (rivers) {
+            double widthScale = 0;
+            for (Reach reach : plan.tiles()[tz * TILES + tx]) {
                 if (!reach.near(x, z)) continue;
-                Sample candidate = reach.sample(x, z, ground, seaLevel, widthScale);
-                if (candidate != null) height = Math.min(height, candidate.height());
-                if (candidate != null && (result == null || candidate.proximity() < result.proximity()))
-                    result = candidate;
+                double dx = reach.bx() - reach.ax(), dz = reach.bz() - reach.az();
+                double px = x - reach.ax(), pz = z - reach.az();
+                double t = Math.clamp((px * dx + pz * dz) / (dx * dx + dz * dz), 0, 1);
+                double distance = Math.hypot(px - t * dx, pz - t * dz);
+                if (distance >= reach.valleyWidth()) continue;
+                if (widthScale == 0) widthScale = 1 + .2 * Math.sin(x * .025 + Math.sin(z * .017));
+                double bankWidth = reach.width() * widthScale + 4;
+                double level = reach.startLevel() + (reach.endLevel() - reach.startLevel()) * t;
+                double bed = reach.bed(ground, distance, level, bankWidth);
+                height = Math.min(height, bed);
+                double relative = distance / bankWidth;
+                if (relative >= proximity) continue;
+                proximity = relative;
+                selectedHeight = bed;
+                boolean channel = distance <= bankWidth;
+                kind = channel ? WaterKind.RIVER : WaterKind.OCEAN;
+                waterLevel = channel
+                        ? Math.max(seaLevel, Math.min((int) Math.floor(ground), (int) Math.floor(level)))
+                        : seaLevel;
             }
+        }
         for (Lake lake : plan.lakes()) {
             Sample candidate = lake.sample(x, z, ground);
-            if (candidate != null) height = Math.min(height, candidate.height());
-            if (candidate != null && (result == null || result.kind() != WaterKind.RIVER)) result = candidate;
+            if (candidate == null) continue;
+            height = Math.min(height, candidate.height());
+            if (kind == WaterKind.RIVER) continue;
+            proximity = candidate.proximity();
+            selectedHeight = candidate.height();
+            waterLevel = Math.max(seaLevel, candidate.waterLevel());
+            kind = WaterKind.LAKE;
         }
-        if (result != null) {
-            // Keep the selected channel and its banks together; other valleys may only blend outside them.
-            double bank = smooth((1.3 - result.proximity()) / .3);
-            height += bank * (result.height() - height);
-        }
-        return result == null
-                ? new Sample(ground, seaLevel, WaterKind.OCEAN, Double.POSITIVE_INFINITY)
-                : new Sample(height, Math.max(seaLevel, result.waterLevel()), result.kind(), result.proximity());
+        // Keep the selected channel and its banks together. Other valleys blend only outside them.
+        if (proximity < 1.3) height += smooth((1.3 - proximity) / .3) * (selectedHeight - height);
+        return new Sample(height, waterLevel, kind, proximity);
     }
 
     Node node(int cellX, int cellZ) {
@@ -206,7 +228,9 @@ final class RegionalHydrology {
             for (int z = minZ; z <= maxZ; z++)
                 for (int x = minX; x <= maxX; x++) tiles.get(z * TILES + x).add(reach);
         }
-        return new Plan(tiles.stream().map(List::copyOf).toList(), List.copyOf(lakes));
+        return new Plan(
+                tiles.stream().map(tile -> tile.toArray(Reach[]::new)).toArray(Reach[][]::new),
+                lakes.toArray(Lake[]::new));
     }
 
     private static double unit(long hash) {
@@ -222,7 +246,7 @@ final class RegionalHydrology {
 
     record Sample(double height, int waterLevel, WaterKind kind, double proximity) {}
 
-    private record Plan(List<List<Reach>> tiles, List<Lake> lakes) {}
+    private record Plan(Reach[][] tiles, Lake[] lakes) {}
 
     private record Point(double x, double z, int level) {}
 
@@ -231,6 +255,8 @@ final class RegionalHydrology {
     private record Lake(double x, double z, int level, double radiusX, double radiusZ, double depth, double phase) {
         Sample sample(double wx, double wz, double ground) {
             double dx = (wx - x) / radiusX, dz = (wz - z) / radiusZ;
+            // The largest possible shore radius is 1.3 * (1 + .12 + .06).
+            if (Math.abs(dx) > 1.54 || Math.abs(dz) > 1.54) return null;
             double angle = Math.atan2(dz, dx);
             double radius =
                     Math.hypot(dx, dz) / (1 + .12 * Math.sin(angle * 3 + phase) + .06 * Math.sin(angle * 5 - phase));
@@ -260,30 +286,11 @@ final class RegionalHydrology {
                     && z <= Math.max(az, bz) + valleyWidth;
         }
 
-        Sample sample(double x, double z, double ground, int seaLevel, double widthScale) {
-            double dx = bx - ax, dz = bz - az;
-            double t = Math.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
-            double distance = Math.hypot(x - ax - t * dx, z - az - t * dz);
-            if (distance >= valleyWidth) return null;
-            double level = startLevel + (endLevel - startLevel) * t;
-            double channelWidth = width * widthScale;
-            double bankWidth = channelWidth + 4;
+        double bed(double ground, double distance, double level, double bankWidth) {
             double height = distance <= bankWidth
                     ? level - depth + (depth + 2) * smooth(distance / bankWidth)
-                    : Math.min(
-                            ground,
-                            level
-                                    + 2
-                                    + (ground - level - 2)
-                                            * smooth((distance - bankWidth) / (valleyWidth - bankWidth)));
-            boolean channel = distance <= bankWidth;
-            return new Sample(
-                    Math.min(ground, height),
-                    channel
-                            ? Math.max(seaLevel, Math.min((int) Math.floor(ground), (int) Math.floor(level)))
-                            : seaLevel,
-                    channel ? WaterKind.RIVER : WaterKind.OCEAN,
-                    distance / bankWidth);
+                    : level + 2 + (ground - level - 2) * smooth((distance - bankWidth) / (valleyWidth - bankWidth));
+            return Math.min(ground, height);
         }
     }
 }
