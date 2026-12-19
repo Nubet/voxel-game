@@ -28,7 +28,8 @@ public final class WaterSurface {
                 corner(samples, x, y, z + 1));
     }
 
-    private static float corner(Samples samples, int x, int y, int z) {
+    /** Shared height where four horizontal cells meet, including samples across chunk boundaries. */
+    public static float corner(Samples samples, int x, int y, int z) {
         float total = 0;
         int weight = 0;
         for (int dx = -1; dx <= 0; dx++)
