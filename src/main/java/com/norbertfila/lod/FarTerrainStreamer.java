@@ -61,7 +61,7 @@ public final class FarTerrainStreamer implements AutoCloseable {
     private Residency residency = new Residency(0, Map.of());
     private boolean changed;
     private long builtNanos;
-    private int builtTiles;
+    private int builtTiles, failedBuilds;
 
     public FarTerrainStreamer(TerrainSource source, WorldChangeOverlay overlay, int workerThreads) {
         generator = new FarTerrainGenerator(Objects.requireNonNull(source));
@@ -177,6 +177,7 @@ public final class FarTerrainStreamer implements AutoCloseable {
             builtTiles++;
             Integer step = desired.get(key);
             // A failed build is not retried until the plan or the tile's edits change, so it cannot spin.
+            if (built.mesh() == null) failedBuilds++;
             if (step == null || built.mesh() == null) continue;
             long revision = overlay.areaRevision(key.originX(), key.originZ(), FarTerrainTile.SIZE);
             if (step != built.mesh().sampleStep() || revision != built.mesh().editRevision()) {
@@ -248,7 +249,8 @@ public final class FarTerrainStreamer implements AutoCloseable {
 
     public Metrics metrics() {
         assertOwner();
-        return new Metrics(desired.size(), resident.size(), inFlight.size(), queue.size(), builtTiles, builtNanos);
+        return new Metrics(
+                desired.size(), resident.size(), inFlight.size(), queue.size(), builtTiles, builtNanos, failedBuilds);
     }
 
     @Override
@@ -276,7 +278,8 @@ public final class FarTerrainStreamer implements AutoCloseable {
     /** Published far tiles by position; the revision changes whenever the map does. */
     public record Residency(long revision, Map<FarTilePos, FarTileMesh> tiles) {}
 
-    public record Metrics(int desired, int resident, int inFlight, int queued, int built, long buildNanos) {}
+    public record Metrics(
+            int desired, int resident, int inFlight, int queued, int built, long buildNanos, int failedBuilds) {}
 
     /** {@code mesh} is null when the build failed. */
     private record Built(FarTilePos key, long token, FarTileMesh mesh, long nanos) {}
