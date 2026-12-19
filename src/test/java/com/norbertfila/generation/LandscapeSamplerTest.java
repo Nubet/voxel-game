@@ -7,6 +7,21 @@ import org.junit.jupiter.api.Test;
 
 class LandscapeSamplerTest {
     @Test
+    void collidingGridCellsKeepAllEightInterpolatedFields() {
+        var shared = new LandscapeSampler(42, LandscapeConfig.defaults());
+        var reference = new LandscapeSampler(42, LandscapeConfig.defaults());
+        int period = 64 * 32;
+        var expected = IntStream.range(-8, 8)
+                .mapToObj(i -> reference.sample(i * period - .75, -i * period + 5.125))
+                .toList();
+        assertTrue(expected.stream().distinct().count() > 1);
+        IntStream.range(0, 4096).parallel().forEach(n -> {
+            int i = n % 16 - 8;
+            assertEquals(expected.get(i + 8), shared.sample(i * period - .75, -i * period + 5.125));
+        });
+    }
+
+    @Test
     void independentSeedsProduceBothStylesAndLocalVariation() {
         for (long seed : new long[] {0, 42, 7340215}) {
             var sampler = new LandscapeSampler(seed, LandscapeConfig.defaults());
