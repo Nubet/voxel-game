@@ -47,14 +47,13 @@ final class RegionalHydrology {
             double widthScale = 0;
             for (Reach reach : plan.tiles()[tz * TILES + tx]) {
                 if (!reach.near(x, z)) continue;
-                double dx = reach.bx() - reach.ax(), dz = reach.bz() - reach.az();
-                double px = x - reach.ax(), pz = z - reach.az();
-                double t = Math.clamp((px * dx + pz * dz) / (dx * dx + dz * dz), 0, 1);
-                double distance = Math.hypot(px - t * dx, pz - t * dz);
-                if (distance >= reach.valleyWidth()) continue;
+                double px = x - reach.ax, pz = z - reach.az;
+                double t = reach.project(px, pz);
+                double distance = Math.hypot(px - t * reach.dx, pz - t * reach.dz);
+                if (distance >= reach.valleyWidth) continue;
                 if (widthScale == 0) widthScale = 1 + .2 * Math.sin(x * .025 + Math.sin(z * .017));
-                double bankWidth = reach.width() * widthScale + 4;
-                double level = reach.startLevel() + (reach.endLevel() - reach.startLevel()) * t;
+                double bankWidth = reach.width * widthScale + 4;
+                double level = reach.startLevel + reach.levelDelta * t;
                 double bed = reach.bed(ground, distance, level, bankWidth);
                 height = Math.min(height, bed);
                 double relative = distance / bankWidth;
@@ -79,7 +78,7 @@ final class RegionalHydrology {
             kind = WaterKind.LAKE;
         }
         // Keep the selected channel and its banks together. Other valleys blend only outside them.
-        if (proximity < 1.3) height += smooth((1.3 - proximity) / .3) * (selectedHeight - height);
+        if (proximity != Double.POSITIVE_INFINITY) height += smooth((1.3 - proximity) / .3) * (selectedHeight - height);
         return new Sample(height, waterLevel, kind, proximity);
     }
 
@@ -201,10 +200,8 @@ final class RegionalHydrology {
                     double level =
                             Math.min(previousLevel, Math.min(b.level(), startLevel + (endLevel - startLevel) * t));
                     reaches.add(new Reach(
-                            a.x(),
-                            a.z(),
-                            b.x(),
-                            b.z(),
+                            a,
+                            b,
                             previousLevel,
                             level,
                             width,
@@ -217,14 +214,10 @@ final class RegionalHydrology {
         for (int i = 0; i < TILES * TILES; i++) tiles.add(new ArrayList<>());
         double ox = (double) rx * REGION_SIZE, oz = (double) rz * REGION_SIZE;
         for (Reach reach : reaches) {
-            int minX = Math.max(0, (int)
-                    Math.floor((Math.min(reach.ax(), reach.bx()) - reach.valleyWidth() - ox) / TILE_SIZE));
-            int maxX = Math.min(TILES - 1, (int)
-                    Math.floor((Math.max(reach.ax(), reach.bx()) + reach.valleyWidth() - ox) / TILE_SIZE));
-            int minZ = Math.max(0, (int)
-                    Math.floor((Math.min(reach.az(), reach.bz()) - reach.valleyWidth() - oz) / TILE_SIZE));
-            int maxZ = Math.min(TILES - 1, (int)
-                    Math.floor((Math.max(reach.az(), reach.bz()) + reach.valleyWidth() - oz) / TILE_SIZE));
+            int minX = Math.max(0, (int) Math.floor((reach.minX - ox) / TILE_SIZE));
+            int maxX = Math.min(TILES - 1, (int) Math.floor((reach.maxX - ox) / TILE_SIZE));
+            int minZ = Math.max(0, (int) Math.floor((reach.minZ - oz) / TILE_SIZE));
+            int maxZ = Math.min(TILES - 1, (int) Math.floor((reach.maxZ - oz) / TILE_SIZE));
             for (int z = minZ; z <= maxZ; z++)
                 for (int x = minX; x <= maxX; x++) tiles.get(z * TILES + x).add(reach);
         }
@@ -269,21 +262,34 @@ final class RegionalHydrology {
         }
     }
 
-    private record Reach(
-            double ax,
-            double az,
-            double bx,
-            double bz,
-            double startLevel,
-            double endLevel,
-            double width,
-            double depth,
-            double valleyWidth) {
+    private static final class Reach {
+        final double ax, az, dx, dz, lengthSquared;
+        final double minX, minZ, maxX, maxZ;
+        final double startLevel, levelDelta, width, depth, valleyWidth;
+
+        Reach(Point a, Point b, double startLevel, double endLevel, double width, double depth, double valleyWidth) {
+            ax = a.x();
+            az = a.z();
+            dx = b.x() - ax;
+            dz = b.z() - az;
+            lengthSquared = dx * dx + dz * dz;
+            minX = Math.min(ax, b.x()) - valleyWidth;
+            maxX = Math.max(ax, b.x()) + valleyWidth;
+            minZ = Math.min(az, b.z()) - valleyWidth;
+            maxZ = Math.max(az, b.z()) + valleyWidth;
+            this.startLevel = startLevel;
+            levelDelta = endLevel - startLevel;
+            this.width = width;
+            this.depth = depth;
+            this.valleyWidth = valleyWidth;
+        }
+
         boolean near(double x, double z) {
-            return x >= Math.min(ax, bx) - valleyWidth
-                    && x <= Math.max(ax, bx) + valleyWidth
-                    && z >= Math.min(az, bz) - valleyWidth
-                    && z <= Math.max(az, bz) + valleyWidth;
+            return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+        }
+
+        double project(double px, double pz) {
+            return Math.clamp((px * dx + pz * dz) / lengthSquared, 0, 1);
         }
 
         double bed(double ground, double distance, double level, double bankWidth) {
