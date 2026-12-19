@@ -54,9 +54,9 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryUtil;
 
 /**
- * Repeatable benchmark of the production game: real window, runtime, streaming, meshing and renderer driven by
+ * Repeatable benchmark using the production OpenGL context, runtime, streaming, meshing and renderer driven by
  * deterministic {@link BenchmarkScene} scripts on a fresh world with a fixed seed. One run uses one session and one
- * render distance and is capped at five minutes.
+ * base render distance. It runs hidden and uncapped unless showWindow or fps is specified.
  *
  * <p>Enabled with {@code -Dvoxel.benchmark=all} or a comma-separated scene list. Options: {@code
  * voxel.benchmark.rd}, {@code voxel.benchmark.seconds}, {@code voxel.benchmark.label}, {@code
@@ -88,7 +88,7 @@ public final class GameBenchmark {
         int farDistance = Integer.getInteger("voxel.benchmark.far", GameSettings.DEFAULT_FAR_DISTANCE);
         String screenshots = System.getProperty("voxel.benchmark.screenshots");
         String label = System.getProperty("voxel.benchmark.label", "unlabeled");
-        Path out = Path.of(System.getProperty("voxel.benchmark.out", "benchmarks/opt/game-benchmark.csv"));
+        Path out = Path.of(System.getProperty("voxel.benchmark.out", "benchmarks/opt/game-benchmark-v3.csv"));
         String seconds = System.getProperty("voxel.benchmark.seconds");
         double measureOverride = seconds == null ? 0 : Double.parseDouble(seconds);
         if (seconds != null && (!Double.isFinite(measureOverride) || measureOverride <= 0))
@@ -107,7 +107,14 @@ public final class GameBenchmark {
                 Integer.getInteger("voxel.benchmark.genWorkers", WorkerCounts.DEFAULT.generation()),
                 Integer.getInteger("voxel.benchmark.meshWorkers", WorkerCounts.DEFAULT.meshing()),
                 Integer.getInteger("voxel.benchmark.farWorkers", WorkerCounts.DEFAULT.far()));
-        try (Window window = new Window(width, height, "Voxel Engine | Benchmark");
+        var settings = new GameSettings();
+        settings.setRenderDistance(renderDistance);
+        settings.setFarDistance(farDistance);
+        settings.setFrameRate(Integer.parseInt(System.getProperty("voxel.benchmark.fps", "0")));
+        settings.setClouds(CloudMode.valueOf(
+                System.getProperty("voxel.benchmark.clouds", "FAST").toUpperCase(Locale.ROOT)));
+        boolean visible = Boolean.getBoolean("voxel.benchmark.showWindow");
+        try (Window window = new Window(width, height, "Voxel Engine | Benchmark", visible);
                 Input input = new Input(window.handle());
                 UiRenderer ui = new UiRenderer();
                 SkinManager skins = new SkinManager();
@@ -132,11 +139,6 @@ public final class GameBenchmark {
                     (int) Math.floor(spawn.x()),
                     (int) Math.floor(spawn.z()),
                     BenchmarkScene.FLIGHT_SPEED * BenchmarkScene.FLIGHT_SECONDS);
-            var settings = new GameSettings();
-            settings.setRenderDistance(renderDistance);
-            settings.setFarDistance(farDistance);
-            settings.setClouds(CloudMode.valueOf(
-                    System.getProperty("voxel.benchmark.clouds", "FAST").toUpperCase(Locale.ROOT)));
             var identity = new WorldIdentity(UUID.randomUUID(), seed, "default", terrain.generatorVersion());
             var entry = io.create(catalog, new WorldMetadata(identity, "benchmark", Instant.now()))
                     .join();
@@ -144,6 +146,7 @@ public final class GameBenchmark {
             var profiler = new FrameProfiler(PROFILER_CAPACITY, gpuTimers);
             List<BenchmarkRecord> records;
             try (TerrainRenderer renderer = new TerrainRenderer(textures)) {
+                long openStarted = System.nanoTime();
                 session.open(catalog, entry.id());
                 try {
                     loop.awaitLoad(window, input, ui, settings, session);
@@ -169,7 +172,7 @@ public final class GameBenchmark {
                             settings,
                             driver,
                             profiler);
-                    records = driver.records(label, renderDistance, farDistance, window, workers);
+                    records = driver.records(label, renderDistance, farDistance, workers, openStarted);
                 } finally {
                     if (session.state() == GameSession.State.PLAYING) session.saveAndQuit();
                     else if (session.state() == GameSession.State.LOADING) session.cancelLoading();
@@ -257,6 +260,7 @@ public final class GameBenchmark {
         private Phase phase = Phase.LOADING;
         private long phaseStarted, stableSince = -1;
         private double lastScriptTime;
+        private long firstPlayable;
         private long lastTeleportTick = -1;
         private Measurement current;
 
@@ -314,8 +318,11 @@ public final class GameBenchmark {
         @Override
         public void update(WorldRuntime runtime, WorldRuntime.Frame state, Camera camera) {
             long now = System.nanoTime();
-            if (phase == Phase.LOADING && runtime.state() == WorldRuntime.State.PLAYING) startScene(runtime, now);
-            if (phase == Phase.LOADING) return;
+            if (phase == Phase.LOADING) {
+                if (runtime.state() != WorldRuntime.State.PLAYING) return;
+                firstPlayable = now;
+                startScene(runtime, now);
+            }
             double t = phase == Phase.RUNNING ? (now - phaseStarted) / 1e9 : 0;
             var pose = scene().pose(t, site);
             if (scene() != BenchmarkScene.COLLISION_FLIGHT || phase != Phase.RUNNING)
@@ -403,7 +410,8 @@ public final class GameBenchmark {
         private static boolean drained(SimulationMetrics metrics, int uploadQueue) {
             var streaming = metrics.streaming();
             var far = metrics.far();
-            return far.inFlight() == 0
+            return far.resident() == far.desired()
+                    && far.inFlight() == 0
                     && far.queued() == 0
                     && streaming.generationOutstanding() == 0
                     && streaming.meshOutstanding() == 0
@@ -485,15 +493,22 @@ public final class GameBenchmark {
         }
 
         List<BenchmarkRecord> records(
-                String label, int renderDistance, int farDistance, Window window, WorkerCounts workers) {
+                String label, int renderDistance, int farDistance, WorkerCounts workers, long openStarted) {
             int[] width = new int[1], height = new int[1];
             window.framebufferSize(width, height);
             if (completed.size() < scenes.size())
                 throw new IllegalStateException(
                         "Incomplete benchmark: " + completed.size() + " of " + scenes.size() + " scenes");
             return completed.stream()
-                    .map(measurement ->
-                            measurement.record(label, renderDistance, farDistance, width[0], height[0], workers))
+                    .map(measurement -> measurement
+                            .record(label, renderDistance, farDistance, width[0], height[0], workers)
+                            .put("hidden", !window.visible())
+                            .put("frameRateLimit", settings.frameRate())
+                            .put("simulationDistance", settings.simulationDistance())
+                            .put(
+                                    "requestedS",
+                                    measureOverride > 0 ? measureOverride : measurement.scene.measureSeconds())
+                            .put("openToPlayableS", (firstPlayable - openStarted) / 1e9))
                     .toList();
         }
     }
@@ -594,14 +609,14 @@ public final class GameBenchmark {
                 String label, int renderDistance, int farDistance, int width, int height, WorkerCounts workers) {
             double seconds = measureNanos / 1e9;
             var record = new BenchmarkRecord()
-                    .put("schema", 2)
+                    .put("schema", 3)
                     .put("generationWorkers", workers.generation())
                     .put("meshingWorkers", workers.meshing())
                     .put("farWorkers", workers.far())
                     .put("resultBatch", ChunkManager.RESULTS_PER_UPDATE)
-                    .put("schedulerReadyCapacity", 64)
-                    .put("nearUploadBudgetMs", 2)
-                    .put("farUploadBudgetMs", 1)
+                    .put("schedulerReadyCapacity", ChunkManager.READY_QUEUE_CAPACITY)
+                    .put("nearUploadBudgetMs", GameLoop.NEAR_UPLOAD_NANOS / 1e6)
+                    .put("farUploadBudgetMs", GameLoop.FAR_UPLOAD_NANOS / 1e6)
                     .put("runId", RUN_ID)
                     .put("revision", System.getProperty("voxel.benchmark.revision", "unknown"))
                     .put("dirty", System.getProperty("voxel.benchmark.dirty", "unknown"))

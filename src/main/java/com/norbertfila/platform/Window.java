@@ -9,6 +9,7 @@ import org.lwjgl.system.Callback;
 
 public final class Window implements AutoCloseable {
     private final GLFWErrorCallback errorCallback;
+    private final boolean visible;
     private long handle;
     private boolean glfwInitialized;
     private boolean glCapabilitiesCreated;
@@ -16,6 +17,12 @@ public final class Window implements AutoCloseable {
     private boolean closed;
 
     public Window(int width, int height, String title) {
+        this(width, height, title, true);
+    }
+
+    /** Hidden windows keep a real OpenGL context without taking focus or capturing input. */
+    public Window(int width, int height, String title, boolean visible) {
+        this.visible = visible;
         GLFWErrorCallback callback = GLFWErrorCallback.createPrint(System.err).set();
         if (!glfwInit()) {
             callback.free();
@@ -38,12 +45,18 @@ public final class Window implements AutoCloseable {
             glCapabilitiesCreated = true;
             if (Boolean.getBoolean("voxel.glDebug")) debugCallback = GLUtil.setupDebugMessageCallback();
             glfwSwapInterval(0);
-            glfwShowWindow(handle);
-            glfwSetInputMode(handle, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            if (visible) {
+                glfwShowWindow(handle);
+                setCursorCaptured(true);
+            }
         } catch (RuntimeException | Error failure) {
             close();
             throw failure;
         }
+    }
+
+    public boolean visible() {
+        return visible;
     }
 
     public long handle() {
@@ -79,7 +92,7 @@ public final class Window implements AutoCloseable {
     }
 
     public void setCursorCaptured(boolean captured) {
-        glfwSetInputMode(handle, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+        if (visible) glfwSetInputMode(handle, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
     }
 
     public void setTitle(String title) {
