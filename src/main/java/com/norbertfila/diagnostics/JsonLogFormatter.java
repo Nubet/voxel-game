@@ -8,7 +8,11 @@ import java.util.logging.LogRecord;
 
 /** FileHandler formats synchronously on the publishing thread, including worker exceptions. */
 final class JsonLogFormatter extends Formatter {
-    private final String runId = UUID.randomUUID().toString();
+    private final String runId;
+
+    JsonLogFormatter(UUID runId) {
+        this.runId = runId.toString();
+    }
 
     @Override
     public String format(LogRecord record) {
