@@ -1,67 +1,59 @@
 package com.norbertfila.diagnostics;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Objects;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.FileHandler;
 import java.util.logging.Level;
-import java.util.logging.LogManager;
 import java.util.logging.Logger;
-import java.util.logging.SimpleFormatter;
 
+/** Owns only the application's JUL handlers for the lifetime of one game run. */
 public final class DiagnosticsLog implements AutoCloseable {
-    private static final Logger LOG = Logger.getLogger("voxel");
+    private static final Logger LOG = Logger.getLogger("com.norbertfila");
     private static final DateTimeFormatter START_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
-    private final FileHandler fileHandler;
-    private final Thread.UncaughtExceptionHandler previousHandler;
-
-    private DiagnosticsLog(FileHandler fileHandler, Thread.UncaughtExceptionHandler previousHandler) {
-        this.fileHandler = fileHandler;
-        this.previousHandler = previousHandler;
-    }
+    private final Level previousLevel = LOG.getLevel();
+    private final boolean previousParents = LOG.getUseParentHandlers();
+    private final Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+    private final Thread.UncaughtExceptionHandler uncaught = (thread, failure) -> {
+        LOG.log(Level.SEVERE, "Uncaught exception on " + thread.getName(), failure);
+        if (previousHandler != null) previousHandler.uncaughtException(thread, failure);
+    };
+    private final ConsoleHandler console = new ConsoleHandler();
+    private FileHandler file;
+    private boolean closed;
 
     public static DiagnosticsLog install() {
+        return new DiagnosticsLog(Path.of(System.getProperty("voxel.logDir", "logs")));
+    }
+
+    DiagnosticsLog(Path directory) {
+        console.setLevel(Level.INFO);
+        LOG.setUseParentHandlers(false);
+        LOG.setLevel(Level.ALL);
+        LOG.addHandler(console);
         try {
-            Path directory = Path.of("logs");
             Files.createDirectories(directory);
-            FileHandler file = new FileHandler(
-                    directory
-                            .resolve("voxel-" + LocalDateTime.now().format(START_TIME) + "-%g.log")
-                            .toString(),
-                    4 * 1024 * 1024,
-                    4,
-                    true);
-            file.setFormatter(new SimpleFormatter());
+            String pattern = directory.toAbsolutePath().toString().replace("%", "%%") + "/voxel-"
+                    + LocalDateTime.now().format(START_TIME) + "-%g.jsonl";
+            file = new FileHandler(pattern, 4 * 1024 * 1024, 4, true);
+            file.setEncoding(StandardCharsets.UTF_8.name());
+            file.setFormatter(new JsonLogFormatter());
             file.setLevel(Level.ALL);
-            LogManager.getLogManager().reset();
-            LOG.setLevel(Level.ALL);
             LOG.addHandler(file);
-            ConsoleHandler console = new ConsoleHandler();
-            console.setLevel(Level.INFO);
-            LOG.addHandler(console);
-            Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-            Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> {
-                LOG.log(
-                        Level.SEVERE,
-                        "Uncaught exception thread=" + thread.getName() + " context=" + RuntimeContext.value(),
-                        failure);
-                if (previous != null) previous.uncaughtException(thread, failure);
-            });
-            LOG.info(() -> "Diagnostics started java=" + Runtime.version() + " os=" + System.getProperty("os.name")
-                    + " arch=" + System.getProperty("os.arch") + " cwd="
-                    + Path.of("").toAbsolutePath());
-            return new DiagnosticsLog(file, previous);
         } catch (IOException failure) {
-            throw new IllegalStateException("Cannot initialize diagnostics log", failure);
+            LOG.log(Level.WARNING, "Cannot open diagnostics file, continuing with console logging", failure);
         }
+        Thread.setDefaultUncaughtExceptionHandler(uncaught);
+        LOG.info(() -> "Diagnostics started java=" + Runtime.version() + " os=" + System.getProperty("os.name")
+                + " arch=" + System.getProperty("os.arch"));
     }
 
     public static Logger logger(Class<?> source) {
-        return Logger.getLogger("voxel." + Objects.requireNonNull(source).getName());
+        return Logger.getLogger(source.getName());
     }
 
     public static void context(String value) {
@@ -70,8 +62,18 @@ public final class DiagnosticsLog implements AutoCloseable {
 
     @Override
     public void close() {
+        if (closed) return;
+        closed = true;
         LOG.info("Diagnostics stopped");
-        Thread.setDefaultUncaughtExceptionHandler(previousHandler);
-        fileHandler.close();
+        if (Thread.getDefaultUncaughtExceptionHandler() == uncaught)
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler);
+        if (file != null) {
+            LOG.removeHandler(file);
+            file.close();
+        }
+        LOG.removeHandler(console);
+        console.close();
+        LOG.setLevel(previousLevel);
+        LOG.setUseParentHandlers(previousParents);
     }
 }

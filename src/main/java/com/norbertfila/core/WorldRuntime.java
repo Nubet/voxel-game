@@ -7,6 +7,7 @@ import com.norbertfila.combat.Health;
 import com.norbertfila.commands.CommandSource;
 import com.norbertfila.commands.GameCommands;
 import com.norbertfila.commands.LocationSearch;
+import com.norbertfila.diagnostics.DiagnosticsLog;
 import com.norbertfila.diagnostics.SimulationMetrics;
 import com.norbertfila.fluid.FluidScheduler;
 import com.norbertfila.fluid.FluidSimulator;
@@ -66,6 +67,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public final class WorldRuntime implements AutoCloseable {
@@ -201,6 +203,7 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     private void run(TerrainSource generator, LayeredMesher mesher, ViewDemand demand) {
+        DiagnosticsLog.context("session=" + sessionId);
         try {
             var saved = startup.get();
             startup = null;
@@ -942,6 +945,7 @@ public final class WorldRuntime implements AutoCloseable {
                 }
             }
         } catch (Throwable problem) {
+            LOG.log(Level.SEVERE, "World runtime failed in " + state, problem);
             failure = problem;
         } finally {
             startup = null;
