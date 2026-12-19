@@ -70,12 +70,48 @@ class BlockLightingTest {
     @Test
     void theFieldRecentersWhenThePlayerTravels() {
         var world = LightProbeTest.groundBelowZero();
+        world.putChunk(new ChunkPos(62, -1, 0), new Chunk());
+        world.setBlock(FEET, BlockId.TORCH, 64);
+        world.setBlock(new BlockPos(1000, -10, 8), BlockId.LAVA, 64);
         var lighting = lighting(world);
         var near = lighting.update(FEET, EYE, 0).placed();
-        assertTrue(near.originX() <= 0 && near.originX() + near.sizeX() > 16);
+        assertEquals(14, near.level(8, -10, 8));
+        assertEquals(0, near.level(1000, -10, 8));
         for (int i = 0; i < 7; i++) lighting.update(new BlockPos(1000, -10, 8), EYE, 0);
         var far = lighting.update(new BlockPos(1000, -10, 8), EYE, 0).placed();
-        assertTrue(far.originX() <= 1000 && far.originX() + far.sizeX() > 1000);
+        assertEquals(15, far.level(1000, -10, 8));
+        assertEquals(0, far.level(8, -10, 8));
+        assertEquals(14, near.level(8, -10, 8));
+    }
+
+    @Test
+    void onlyPositiveReachIsPublishedAndTheLastRemovalClearsTheVolume() {
+        var world = LightProbeTest.groundBelowZero();
+        var lighting = lighting(world);
+        assertSame(BlockLightVolume.EMPTY, lighting.update(FEET, EYE, 0).placed());
+        world.setBlock(new BlockPos(-8, 1, 4), BlockId.TORCH, 64);
+        for (int i = 0; i < 6; i++) lighting.update(FEET, EYE, 0);
+        var volume = lighting.update(FEET, EYE, 0).placed();
+        assertEquals(27 * 27 * 27, volume.levels().length);
+        assertEquals(1, volume.level(-21, 1, 4));
+        assertEquals(0, volume.level(-22, 1, 4));
+        world.setBlock(new BlockPos(-8, 1, 4), BlockId.AIR, 64);
+        for (int i = 0; i < 6; i++) lighting.update(FEET, EYE, 0);
+        assertSame(BlockLightVolume.EMPTY, lighting.update(FEET, EYE, 0).placed());
+    }
+
+    @Test
+    void overlappingEmittersRespectTheOriginalFieldEdges() {
+        var world = new World();
+        world.putChunk(new ChunkPos(-4, 0, 0), new Chunk());
+        world.putChunk(new ChunkPos(-5, 0, 0), new Chunk());
+        world.setBlock(new BlockPos(-64, 0, 0), BlockId.TORCH, 64);
+        world.setBlock(new BlockPos(-62, 0, 0), BlockId.LAVA, 64);
+        var volume = lighting(world).update(FEET, EYE, 0).placed();
+        assertEquals(0, volume.level(-65, 0, 0));
+        assertEquals(14, volume.level(-64, 0, 0));
+        assertEquals(14, volume.level(-63, 0, 0));
+        assertEquals(15, volume.level(-62, 0, 0));
     }
 
     private static BlockLighting lighting(World world) {

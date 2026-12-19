@@ -6,6 +6,7 @@ import com.norbertfila.world.BlockRegistry;
 import com.norbertfila.world.Chunk;
 import com.norbertfila.world.ChunkPos;
 import com.norbertfila.world.World;
+import java.util.ArrayList;
 
 /**
  * Block light from placed emitters in a box around the player, recomputed on the world thread after edits or when
@@ -71,27 +72,59 @@ final class BlockLightField {
     }
 
     private BlockLightVolume compute() {
-        int originX = centerX - HALF_WIDTH, originY = centerY - HALF_HEIGHT, originZ = centerZ - HALF_WIDTH;
-        var flood = new LightFlood(reader, originX, originY, originZ, 2 * HALF_WIDTH, 2 * HALF_HEIGHT, 2 * HALF_WIDTH);
-        for (int cx = Math.floorDiv(originX, Chunk.SIZE);
-                cx <= Math.floorDiv(centerX + HALF_WIDTH - 1, Chunk.SIZE);
-                cx++)
-            for (int cy = Math.floorDiv(originY, Chunk.SIZE);
-                    cy <= Math.floorDiv(centerY + HALF_HEIGHT - 1, Chunk.SIZE);
-                    cy++)
-                for (int cz = Math.floorDiv(originZ, Chunk.SIZE);
-                        cz <= Math.floorDiv(centerZ + HALF_WIDTH - 1, Chunk.SIZE);
-                        cz++) {
-                    int[] emitters = sources.emitters(new ChunkPos(cx, cy, cz));
-                    if (emitters == null) continue;
-                    for (int packed : emitters)
-                        flood.seed(
-                                cx * Chunk.SIZE + LightSources.localX(packed),
-                                cy * Chunk.SIZE + LightSources.localY(packed),
-                                cz * Chunk.SIZE + LightSources.localZ(packed),
-                                LightSources.level(packed));
+        var active = new ArrayList<Seeds>();
+        int minX = HALF_WIDTH, minY = HALF_HEIGHT, minZ = HALF_WIDTH;
+        int maxX = -HALF_WIDTH, maxY = -HALF_HEIGHT, maxZ = -HALF_WIDTH;
+        // The snapped center and all offsets are chunk-aligned. Keep bounds relative to the center.
+        for (int x = -HALF_WIDTH; x < HALF_WIDTH; x += Chunk.SIZE)
+            for (int y = -HALF_HEIGHT; y < HALF_HEIGHT; y += Chunk.SIZE)
+                for (int z = -HALF_WIDTH; z < HALF_WIDTH; z += Chunk.SIZE) {
+                    var position = new ChunkPos(
+                            centerX / Chunk.SIZE + x / Chunk.SIZE,
+                            centerY / Chunk.SIZE + y / Chunk.SIZE,
+                            centerZ / Chunk.SIZE + z / Chunk.SIZE);
+                    int[] emitters = sources.emitters(position);
+                    if (emitters == null || emitters.length == 0) continue;
+                    active.add(new Seeds(centerX + x, centerY + y, centerZ + z, emitters));
+                    // Each step costs one level. A positive path stays inside its emitter's reach.
+                    for (int packed : emitters) {
+                        int reach = LightSources.level(packed) - 1;
+                        int sx = x + LightSources.localX(packed);
+                        int sy = y + LightSources.localY(packed);
+                        int sz = z + LightSources.localZ(packed);
+                        minX = Math.min(minX, sx - reach);
+                        minY = Math.min(minY, sy - reach);
+                        minZ = Math.min(minZ, sz - reach);
+                        maxX = Math.max(maxX, sx + reach);
+                        maxY = Math.max(maxY, sy + reach);
+                        maxZ = Math.max(maxZ, sz + reach);
+                    }
                 }
+        if (active.isEmpty()) return BlockLightVolume.EMPTY;
+        minX = Math.max(minX, -HALF_WIDTH);
+        minY = Math.max(minY, -HALF_HEIGHT);
+        minZ = Math.max(minZ, -HALF_WIDTH);
+        var flood = new LightFlood(
+                reader,
+                centerX + minX,
+                centerY + minY,
+                centerZ + minZ,
+                Math.min(maxX + 1, HALF_WIDTH) - minX,
+                Math.min(maxY + 1, HALF_HEIGHT) - minY,
+                Math.min(maxZ + 1, HALF_WIDTH) - minZ);
+        for (Seeds seeds : active) seeds.apply(flood);
         return flood.propagate();
+    }
+
+    private record Seeds(int x, int y, int z, int[] emitters) {
+        void apply(LightFlood flood) {
+            for (int packed : emitters)
+                flood.seed(
+                        x + LightSources.localX(packed),
+                        y + LightSources.localY(packed),
+                        z + LightSources.localZ(packed),
+                        LightSources.level(packed));
+        }
     }
 
     private boolean inside(int x, int y, int z) {
