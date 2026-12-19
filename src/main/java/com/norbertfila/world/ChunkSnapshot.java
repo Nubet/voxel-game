@@ -98,6 +98,22 @@ public final class ChunkSnapshot {
         return containsFluid;
     }
 
+    /**
+     * Collects fluid cells in section order (x fastest, then z, then y). Returns -1 if they do not
+     * fit in the caller's buffer, so dense sections can switch to a bulk pass without allocating.
+     */
+    public int collectFluidCells(int[] cells) {
+        if (!containsFluid) return 0;
+        if (blocks == null && cells.length < Chunk.BLOCK_BYTES) return -1;
+        int count = 0;
+        for (int i = 0; i < Chunk.BLOCK_BYTES; i++) {
+            if (blocks != null && !BlockId.isFluid(blocks[i])) continue;
+            if (count == cells.length) return -1;
+            cells[count++] = i;
+        }
+        return count;
+    }
+
     private static boolean containsFluid(byte[] blocks) {
         for (byte block : blocks) if (BlockId.isFluid(Byte.toUnsignedInt(block))) return true;
         return false;
