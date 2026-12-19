@@ -29,6 +29,7 @@ import com.norbertfila.render.CloudMode;
 import com.norbertfila.render.SkinManager;
 import com.norbertfila.render.TerrainRenderer;
 import com.norbertfila.render.UiRenderer;
+import com.norbertfila.simulation.FixedSimulation;
 import com.norbertfila.streaming.ChunkManager;
 import com.norbertfila.streaming.WorkerCounts;
 import com.norbertfila.world.BlockRegistry;
@@ -291,10 +292,6 @@ public final class GameBenchmark {
             return scenes.get(sceneIndex);
         }
 
-        private double measureSeconds() {
-            return measureOverride > 0 ? measureOverride : scene().measureSeconds();
-        }
-
         @Override
         public WorldRuntime.Controls controls(WorldRuntime.Controls ignored) {
             boolean moving =
@@ -341,7 +338,8 @@ public final class GameBenchmark {
         }
 
         private void startScene(WorldRuntime runtime, long now) {
-            current = new Measurement(scene());
+            double duration = measureOverride > 0 ? measureOverride : scene().measureSeconds();
+            current = new Measurement(scene(), duration, settings.simulationDistance());
             teleport(runtime, scene().pose(0, site));
             stableSince = -1;
             enter(Phase.SETTLING, now);
@@ -394,7 +392,7 @@ public final class GameBenchmark {
                         lastSoakReport = now;
                         soakReport(t, state, uploadQueue);
                     }
-                    if (t >= scene().setupSeconds() + measureSeconds()) {
+                    if (t >= scene().setupSeconds() + current.requestedSeconds) {
                         profiler.recording(false);
                         current.end(runtime, state, renderer, profiler, now);
                         completed.add(current);
@@ -504,10 +502,6 @@ public final class GameBenchmark {
                             .record(label, renderDistance, farDistance, width[0], height[0], workers)
                             .put("hidden", !window.visible())
                             .put("frameRateLimit", settings.frameRate())
-                            .put("simulationDistance", settings.simulationDistance())
-                            .put(
-                                    "requestedS",
-                                    measureOverride > 0 ? measureOverride : measurement.scene.measureSeconds())
                             .put("openToPlayableS", (firstPlayable - openStarted) / 1e9))
                     .toList();
         }
@@ -516,8 +510,10 @@ public final class GameBenchmark {
     /** Metrics of one measured scene; profiler distributions are captured when the scene ends. */
     private static final class Measurement {
         private final BenchmarkScene scene;
-        private final Samples ticks = new Samples(), streaming = new Samples(), publish = new Samples();
-        private final Samples water = new Samples(), capture = new Samples();
+        private final double requestedSeconds;
+        private final int simulationDistance;
+        private final Samples ticks, streaming, publish, water, capture;
+        private final Samples prediction, player, contact, mobs, light;
         private final Distribution[] segments = new Distribution[Segment.values().length];
         private long settleNanos, measureStarted, measureNanos;
         private boolean settleTimedOut;
@@ -534,8 +530,22 @@ public final class GameBenchmark {
         private long nvxStartKb = -1, nvxEndKb = -1;
         private Distribution frameTimes, gpuTerrain, gpuUi, gpuFar, gpuClouds, gpuTranslucent;
 
-        Measurement(BenchmarkScene scene) {
+        Measurement(BenchmarkScene scene, double requestedSeconds, int simulationDistance) {
             this.scene = scene;
+            this.requestedSeconds = requestedSeconds;
+            this.simulationDistance = simulationDistance;
+            // Reserve one extra second for tick boundaries and catch-up, without growing during the measurement.
+            int capacity = (int) Math.min(1 << 16, (requestedSeconds + 1) * FixedSimulation.TICKS_PER_SECOND);
+            ticks = new Samples(capacity);
+            streaming = new Samples(capacity);
+            publish = new Samples(capacity);
+            water = new Samples(capacity);
+            capture = new Samples(capacity);
+            prediction = new Samples(capacity);
+            player = new Samples(capacity);
+            contact = new Samples(capacity);
+            mobs = new Samples(capacity);
+            light = new Samples(capacity);
         }
 
         void begin(WorldRuntime runtime, WorldRuntime.Frame state, TerrainRenderer renderer, long now) {
@@ -570,6 +580,11 @@ public final class GameBenchmark {
             publish.add(metrics.publishNanos());
             water.add(metrics.waterNanos());
             capture.add(metrics.captureNanos());
+            prediction.add(metrics.predictionNanos());
+            player.add(metrics.playerNanos());
+            contact.add(metrics.contactNanos());
+            mobs.add(metrics.mobNanos());
+            light.add(metrics.lightNanos());
         }
 
         void end(
@@ -579,6 +594,8 @@ public final class GameBenchmark {
                 FrameProfiler profiler,
                 long now) {
             measureNanos = now - measureStarted;
+            if (measureStarted == 0 || measureNanos <= 0 || profiler.totalFrames() == 0)
+                throw new IllegalStateException("No frames measured for " + scene + ". Increase the scene duration.");
             end = Counters.sample(runtime, state, renderer);
             nvxEndKb = nvxAvailableKb();
             frameTimes = profiler.frameDistribution();
@@ -639,6 +656,8 @@ public final class GameBenchmark {
                     .put("scene", scene)
                     .put("rd", renderDistance)
                     .put("far", farDistance)
+                    .put("simulationDistance", simulationDistance)
+                    .put("requestedS", requestedSeconds)
                     .put("width", width)
                     .put("height", height)
                     .put("settleS", settleNanos / 1e9)
@@ -647,7 +666,7 @@ public final class GameBenchmark {
                     .put("frames", frames)
                     .put("frameSamples", frameTimes.samples())
                     .put("frameOverflowCount", reservoirReplacements)
-                    .put("ticksComplete", missedTicks == 0)
+                    .put("ticksComplete", missedTicks == 0 && ticks.dropped == 0)
                     .put("fps", frames / seconds)
                     .put("frame", frameTimes)
                     .put("frameMeanMs", frameMeanMs)
@@ -680,15 +699,22 @@ public final class GameBenchmark {
                     .put("farGpuMB", megabytes(end.farGpuBytes()))
                     .put("farArenaMB", megabytes(end.farArenaBytes()));
             var tickTimes = ticks.distribution();
+            var streamingTimes = streaming.distribution();
+            var publishTimes = publish.distribution();
             record.put("ticksSampled", tickTimes.samples())
-                    .put("ticksMissed", missedTicks)
+                    .put("ticksMissed", missedTicks + ticks.dropped)
                     .put("tickP50Ms", tickTimes.p50Millis())
                     .put("tickP95Ms", tickTimes.p95Millis())
                     .put("tickMaxMs", tickTimes.maxMillis())
-                    .put("streamingTickP50Ms", streaming.distribution().p50Millis())
-                    .put("streamingTickP95Ms", streaming.distribution().p95Millis())
-                    .put("publishTickP50Ms", publish.distribution().p50Millis())
-                    .put("publishTickP95Ms", publish.distribution().p95Millis())
+                    .put("streamingTickP50Ms", streamingTimes.p50Millis())
+                    .put("streamingTickP95Ms", streamingTimes.p95Millis())
+                    .put("publishTickP50Ms", publishTimes.p50Millis())
+                    .put("publishTickP95Ms", publishTimes.p95Millis())
+                    .put("predictionTickP95Ms", prediction.distribution().p95Millis())
+                    .put("playerTickP95Ms", player.distribution().p95Millis())
+                    .put("contactTickP95Ms", contact.distribution().p95Millis())
+                    .put("mobTickP95Ms", mobs.distribution().p95Millis())
+                    .put("lightTickP95Ms", light.distribution().p95Millis())
                     .put("waterTickP95Ms", water.distribution().p95Millis())
                     .put("captureMaxMs", capture.distribution().maxMillis());
             var s0 = start.streaming();
@@ -865,11 +891,16 @@ public final class GameBenchmark {
 
     /** Fixed-capacity nanosecond samples; samples beyond capacity are ignored. */
     private static final class Samples {
-        private final long[] values = new long[1 << 16];
-        private int count;
+        private final long[] values;
+        private int count, dropped;
+
+        Samples(int capacity) {
+            values = new long[capacity];
+        }
 
         void add(long nanos) {
             if (count < values.length) values[count++] = nanos;
+            else dropped++;
         }
 
         Distribution distribution() {

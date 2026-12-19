@@ -6,9 +6,13 @@ from statistics import median
 
 
 KEYS = ("scene", "rd", "far", "width", "height", "seed", "siteX", "siteZ",
-        "clouds", "gpuTimers", "gpu", "java", "maxHeapMB", "directDraw", "measuredS")
-METRICS = ("requestToUploadP95Ms", "requestToUploadP99Ms", "frameP99Ms",
-           "tickP95Ms", "movementWaitingTicks", "totalAllocMBps", "gcMs")
+        "clouds", "gpuTimers", "gpu", "glVersion", "java", "os", "cpus", "maxHeapMB",
+        "directDraw", "requestedS", "simulationDistance", "hidden", "frameRateLimit",
+        "generationWorkers", "meshingWorkers", "farWorkers")
+METRICS = ("openToPlayableS", "settleS", "requestToUploadP95Ms", "requestToUploadP99Ms",
+           "fps", "frameP95Ms", "frameP99Ms", "tickP95Ms", "ticksMissed",
+           "streamingTickP95Ms", "lightTickP95Ms", "mobTickP95Ms", "waterTickP95Ms",
+           "movementWaitingTicks", "totalAllocMBps", "gcMs")
 
 
 def load(directory):
@@ -16,14 +20,13 @@ def load(directory):
     for path in sorted(Path(directory).glob("*.csv")):
         with path.open(newline="", encoding="utf-8") as source:
             for row in csv.DictReader(source):
-                if row.get("schema") != "2":
-                    raise ValueError(f"{path}: expected schema 2 and one header per file")
+                if row.get("schema") != "3":
+                    raise ValueError(f"{path}: expected schema 3 and one header per file")
                 if row.get("jfr", "false") != "false":
                     raise ValueError(f"{path}: diagnostic recordings cannot be used for A/B timing")
                 if row["settleTimedOut"] != "false" or row["droppedCommands"] != "0":
                     raise ValueError(f"{path}: incomplete workload")
-                # Timing jitter must not split otherwise identical scripted durations.
-                key = tuple(str(round(float(row[k]))) if k == "measuredS" else row[k] for k in KEYS)
+                key = tuple(row[k] for k in KEYS)
                 if any(previous["runId"] == row["runId"] for previous in groups[key]):
                     raise ValueError(f"{path}: duplicate run for the same workload")
                 groups[key].append(row)
@@ -52,7 +55,7 @@ def compare(baseline, candidate):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Compare schema-2 benchmark directories using run medians.")
+    parser = argparse.ArgumentParser(description="Compare schema-3 benchmark directories using run medians.")
     parser.add_argument("baseline")
     parser.add_argument("candidate")
     args = parser.parse_args()
