@@ -41,25 +41,40 @@ final class BlockLightTextures implements AutoCloseable {
 
         void upload(BlockLightVolume volume) {
             if (volume == current) return;
-            current = volume;
-            if (volume.isEmpty()) return;
-            if (texture == 0 || sizeX != volume.sizeX() || sizeY != volume.sizeY() || sizeZ != volume.sizeZ()) {
+            if (volume.isEmpty()) {
+                current = volume;
+                return;
+            }
+            // The shader bounds reads by the published volume, even when the backing texture is larger.
+            if (texture == 0 || sizeX < volume.sizeX() || sizeY < volume.sizeY() || sizeZ < volume.sizeZ()) {
                 close();
+                sizeX = Math.max(sizeX, volume.sizeX());
+                sizeY = Math.max(sizeY, volume.sizeY());
+                sizeZ = Math.max(sizeZ, volume.sizeZ());
                 texture = glCreateTextures(GL_TEXTURE_3D);
-                glTextureStorage3D(texture, 1, GL_R8UI, volume.sizeX(), volume.sizeY(), volume.sizeZ());
+                glTextureStorage3D(texture, 1, GL_R8UI, sizeX, sizeY, sizeZ);
                 glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                sizeX = volume.sizeX();
-                sizeY = volume.sizeY();
-                sizeZ = volume.sizeZ();
             }
             var pixels = MemoryUtil.memAlloc(volume.levels().length);
             int alignment = glGetInteger(GL_UNPACK_ALIGNMENT);
             try {
                 pixels.put(volume.levels()).flip();
-                // Rows are one byte per cell and the held volume has an odd width.
+                // Rows are one byte per cell and either volume may have an odd width.
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTextureSubImage3D(texture, 0, 0, 0, 0, sizeX, sizeY, sizeZ, GL_RED_INTEGER, GL_UNSIGNED_BYTE, pixels);
+                glTextureSubImage3D(
+                        texture,
+                        0,
+                        0,
+                        0,
+                        0,
+                        volume.sizeX(),
+                        volume.sizeY(),
+                        volume.sizeZ(),
+                        GL_RED_INTEGER,
+                        GL_UNSIGNED_BYTE,
+                        pixels);
+                current = volume;
             } finally {
                 glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
                 MemoryUtil.memFree(pixels);
