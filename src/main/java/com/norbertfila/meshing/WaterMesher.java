@@ -5,22 +5,42 @@ import com.norbertfila.world.*;
 
 /** Solid geometry and separately replaceable fluid surfaces share the same neighborhood snapshot. */
 public final class WaterMesher implements LayeredMesher {
+    private static final QuadMesh NO_SOLID = QuadMesh.empty(QuadMesh.Format.SOLID);
+    private static final QuadMesh NO_WATER = QuadMesh.empty(QuadMesh.Format.WATER);
+    private static final ChunkMesh EMPTY = new ChunkMesh(NO_SOLID, NO_WATER);
+    private static final ChunkMesh EMPTY_SOLID = new ChunkMesh(NO_SOLID, null);
+    private static final ChunkMesh EMPTY_WATER = new ChunkMesh(null, NO_WATER);
     private static final ThreadLocal<IntList> WATER_RECORDS = ThreadLocal.withInitial(IntList::new);
 
     @Override
     public ChunkMesh mesh(ChunkSnapshot snapshot, BlockNeighborhood neighborhood, int cx, int cy, int cz, int parts) {
         ChunkMesh.checkParts(parts);
-        QuadMesh solid = (parts & ChunkMesh.SOLID) == 0 ? null : GreedyMesher.meshSolids(snapshot, neighborhood);
-        QuadMesh water = (parts & ChunkMesh.WATER) == 0 ? null : meshWater(snapshot, neighborhood);
+        int uniform = snapshot.uniformBlock();
+        boolean solidNeeded =
+                (parts & ChunkMesh.SOLID) != 0 && uniform != BlockId.AIR && !(uniform >= 0 && snapshot.containsFluid());
+        boolean waterNeeded = (parts & ChunkMesh.WATER) != 0 && snapshot.containsFluid();
+        // A requested empty part clears old geometry. Null would leave it on the GPU.
+        if (!solidNeeded && !waterNeeded)
+            return switch (parts) {
+                case ChunkMesh.SOLID -> EMPTY_SOLID;
+                case ChunkMesh.WATER -> EMPTY_WATER;
+                default -> EMPTY;
+            };
+        QuadMesh solid = (parts & ChunkMesh.SOLID) == 0
+                ? null
+                : solidNeeded ? GreedyMesher.meshSolids(snapshot, neighborhood) : NO_SOLID;
+        QuadMesh water =
+                (parts & ChunkMesh.WATER) == 0 ? null : waterNeeded ? meshWater(snapshot, neighborhood) : NO_WATER;
         return new ChunkMesh(solid, water);
     }
 
     private static QuadMesh meshWater(ChunkSnapshot snapshot, BlockNeighborhood neighborhood) {
         IntList out = WATER_RECORDS.get();
         out.clear();
-        meshFluid(snapshot, neighborhood, BlockId.LAVA, out);
+        if (snapshot.uniformBlock() != BlockId.WATER) meshFluid(snapshot, neighborhood, BlockId.LAVA, out);
         int opaque = out.size() / QuadMesh.Format.WATER.ints();
-        meshFluid(snapshot, neighborhood, BlockId.WATER, out);
+        if (snapshot.uniformBlock() != Byte.toUnsignedInt(BlockId.LAVA))
+            meshFluid(snapshot, neighborhood, BlockId.WATER, out);
         int[] records = new int[out.size()];
         out.copyTo(records, 0);
         return new QuadMesh(

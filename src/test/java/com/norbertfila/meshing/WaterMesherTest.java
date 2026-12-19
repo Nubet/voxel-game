@@ -8,6 +8,45 @@ import org.junit.jupiter.api.Test;
 
 class WaterMesherTest {
     @Test
+    void emptyLayersClearOnlyRequestedGeometry() {
+        var empty = new Chunk().snapshot();
+        var mesher = new WaterMesher();
+        for (int parts : new int[] {ChunkMesh.SOLID, ChunkMesh.WATER, ChunkMesh.ALL}) {
+            var mesh = mesher.mesh(empty, BlockNeighborhood.centerOnly(empty), 0, 0, 0, parts);
+            assertEquals(parts, mesh.parts());
+            assertEquals(0, mesh.quadCount());
+        }
+        var solid = Chunk.uniform(BlockId.STONE).snapshot();
+        var cleared = mesher.mesh(solid, BlockNeighborhood.centerOnly(solid), 0, 0, 0, ChunkMesh.WATER);
+        assertNull(cleared.solid());
+        assertEquals(0, cleared.water().quadCount());
+    }
+
+    @Test
+    void fluidPresenceSurvivesTintAndNeighborChangesWithoutLeakingAcrossRevisions() {
+        for (byte fluid : new byte[] {BlockId.WATER, BlockId.LAVA}) {
+            var chunk = new Chunk();
+            chunk.setTints(new byte[Chunk.SIZE * Chunk.SIZE]);
+            var dry = chunk.snapshot();
+            chunk.set(0, 0, 0, fluid);
+            var wet = chunk.snapshot();
+            assertFalse(dry.containsFluid());
+            assertTrue(wet.containsFluid());
+            var world = new World();
+            world.putChunk(new ChunkPos(0, 0, 0), chunk);
+            world.putChunk(new ChunkPos(1, 0, 0), new Chunk());
+            var refreshed = chunk.snapshot();
+            assertNotEquals(wet.meshDependencyRevision(), refreshed.meshDependencyRevision());
+            assertTrue(refreshed.containsFluid());
+            chunk.set(0, 0, 0, BlockId.STONE);
+            assertFalse(chunk.snapshot().containsFluid());
+            var mesh = new WaterMesher().mesh(wet, BlockNeighborhood.centerOnly(wet), 0, 0, 0, ChunkMesh.ALL);
+            assertTrue(mesh.water().quadCount() > 0);
+            assertEquals(0, mesh.solid().quadCount());
+        }
+    }
+
+    @Test
     void flatSourceLakeIsEightNinthsHighAndMissingDataDoesNotBecomeAir() {
         var lake = WaterSurface.corners((x, y, z) -> y == 0 ? WaterState.SOURCE : WaterSurface.EMPTY, 0, 0, 0);
         assertEquals(8 / 9f, lake.h00(), 1e-7);
