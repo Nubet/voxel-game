@@ -7,6 +7,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 import java.util.logging.ConsoleHandler;
 import java.util.logging.FileHandler;
 import java.util.logging.Level;
@@ -24,6 +25,7 @@ public final class DiagnosticsLog implements AutoCloseable {
         if (previousHandler != null) previousHandler.uncaughtException(thread, failure);
     };
     private final ConsoleHandler console = new ConsoleHandler();
+    private final UUID runId = UUID.randomUUID();
     private FileHandler file;
     private boolean closed;
 
@@ -43,7 +45,7 @@ public final class DiagnosticsLog implements AutoCloseable {
                     + LocalDateTime.now().format(START_TIME) + "-%g.jsonl";
             file = new FileHandler(pattern, 4 * 1024 * 1024, 4, true);
             file.setEncoding(StandardCharsets.UTF_8.name());
-            file.setFormatter(new JsonLogFormatter());
+            file.setFormatter(new JsonLogFormatter(runId));
             file.setLevel(Level.ALL);
             LOG.addHandler(file);
         } catch (IOException | InvalidPathException failure) {
@@ -52,6 +54,10 @@ public final class DiagnosticsLog implements AutoCloseable {
         Thread.setDefaultUncaughtExceptionHandler(uncaught);
         LOG.info(() -> "Diagnostics started java=" + Runtime.version() + " os=" + System.getProperty("os.name")
                 + " arch=" + System.getProperty("os.arch"));
+    }
+
+    public UUID runId() {
+        return runId;
     }
 
     public static Logger logger(Class<?> source) {

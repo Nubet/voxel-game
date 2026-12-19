@@ -353,6 +353,24 @@ spotless {
     }
 }
 
+tasks.register<JavaExec>("benchmarkHeadless") {
+    group = "verification"
+    description = "Runs world simulation without OpenGL. Use -Pscene, -Pseed, -Prd, -Pfar, -Pticks, -Ptimeout and -Pout."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set(application.mainClass)
+    jvmArgs("-Xmx4g", "-Djava.awt.headless=true")
+    findProperty("jfr")?.let { jvmArgs("-XX:StartFlightRecording=filename=$it,settings=profile,dumponexit=true,maxsize=256m") }
+    args("--headless")
+    listOf("seed", "rd", "far", "ticks", "every", "timeout", "scene", "out", "genWorkers", "meshWorkers", "farWorkers").forEach { key ->
+        findProperty(key)?.let { args("--$key=$it") }
+    }
+    if (file(".git").exists()) doFirst {
+        systemProperty("voxel.benchmark.revision", providers.exec {
+            commandLine("git", "rev-parse", "HEAD")
+        }.standardOutput.asText.get().trim())
+    }
+}
+
 tasks.register<JavaExec>("benchmarkGame") {
     group = "verification"
     description = "Runs the scripted production-game benchmark (-Pscenes, -Prd, -Pfar, -Plabel)."

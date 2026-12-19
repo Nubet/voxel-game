@@ -19,6 +19,13 @@ public final class JsonLine {
         return this;
     }
 
+    public JsonLine put(String key, double value) {
+        if (!Double.isFinite(value)) throw new IllegalArgumentException("Invalid metric " + key);
+        key(key);
+        data.append(value);
+        return this;
+    }
+
     private void key(String name) {
         if (data.length() > 1) data.append(',');
         quote(name);

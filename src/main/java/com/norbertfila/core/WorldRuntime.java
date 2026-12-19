@@ -67,6 +67,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BiConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -106,6 +107,7 @@ public final class WorldRuntime implements AutoCloseable {
     private volatile ChunkPos initialView;
     private CompletableFuture<WorldSnapshot> startup;
     private final WorkerCounts workers;
+    private final BiConsumer<WorldRuntime, Frame> onPublished;
 
     public WorldRuntime(TerrainSource generator, LayeredMesher mesher, ViewDemand demand, Path savePath) {
         this(generator, mesher, demand, savePath, ownedIo(generator, mesher, demand, savePath));
@@ -120,7 +122,7 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     private WorldRuntime(TerrainSource generator, LayeredMesher mesher, ViewDemand demand, Path savePath, WorldIo io) {
-        this(generator, mesher, demand, savePath, io, true, io.read(savePath), WorkerCounts.DEFAULT);
+        this(generator, mesher, demand, savePath, io, true, io.read(savePath), WorkerCounts.DEFAULT, null);
     }
 
     public WorldRuntime(
@@ -141,7 +143,19 @@ public final class WorldRuntime implements AutoCloseable {
             WorldIo io,
             WorldSnapshot initial,
             WorkerCounts workers) {
-        this(generator, mesher, demand, savePath, io, false, CompletableFuture.completedFuture(initial), workers);
+        this(generator, mesher, demand, savePath, io, false, CompletableFuture.completedFuture(initial), workers, null);
+    }
+
+    /** A synchronous consumer for scripted runs. It sees every publication, including catch-up ticks. */
+    WorldRuntime(
+            TerrainSource generator,
+            LayeredMesher mesher,
+            ViewDemand demand,
+            Path savePath,
+            WorldIo io,
+            WorkerCounts workers,
+            BiConsumer<WorldRuntime, Frame> onPublished) {
+        this(generator, mesher, demand, savePath, io, false, io.read(savePath), workers, onPublished);
     }
 
     private WorldRuntime(
@@ -152,13 +166,15 @@ public final class WorldRuntime implements AutoCloseable {
             WorldIo io,
             boolean ownsIo,
             CompletableFuture<WorldSnapshot> initial,
-            WorkerCounts workers) {
+            WorkerCounts workers,
+            BiConsumer<WorldRuntime, Frame> onPublished) {
         Objects.requireNonNull(generator);
         Objects.requireNonNull(mesher);
         Objects.requireNonNull(demand);
         Objects.requireNonNull(savePath);
         this.io = io;
         this.workers = Objects.requireNonNull(workers);
+        this.onPublished = onPublished;
         this.ownsIo = ownsIo;
         saves = new SaveScheduler(io, savePath, sessionId);
         ViewDemand sessionDemand =
@@ -422,6 +438,7 @@ public final class WorldRuntime implements AutoCloseable {
                         double delta = Math.min(.1, (now - previous) / 1e9);
                         previous = now;
                         clock.advance(delta, dt -> {
+                            if (stopping) return;
                             long tickStarted = System.nanoTime();
                             long waterNanos = 0, playerNanos = 0, captureNanos = 0;
                             int processed = 0, changed = 0, dirty = 0;
@@ -924,6 +941,7 @@ public final class WorldRuntime implements AutoCloseable {
                                 if (!meshes.offer(new SessionMesh(sessionId, mesh)))
                                     throw new IllegalStateException("Mesh publication capacity exceeded");
                             }
+                            if (onPublished != null) onPublished.accept(this, frame.get());
                         });
                         LockSupport.parkNanos(1_000_000);
                     }
