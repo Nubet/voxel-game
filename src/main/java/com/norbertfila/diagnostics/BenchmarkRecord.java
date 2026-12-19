@@ -19,7 +19,7 @@ public final class BenchmarkRecord {
         Objects.requireNonNull(name);
         String text =
                 value instanceof Double number ? String.format(Locale.ROOT, "%.3f", number) : String.valueOf(value);
-        if (values.putIfAbsent(name, text.replace(',', ';')) != null)
+        if (values.putIfAbsent(name, text.replace(',', ';').replace('\r', ' ').replace('\n', ' ')) != null)
             throw new IllegalArgumentException("Duplicate benchmark value: " + name);
         return this;
     }
@@ -49,13 +49,18 @@ public final class BenchmarkRecord {
                 .collect(Collectors.joining(" "));
     }
 
-    /** Appends the row, writing the header first when the file is new or its header differs. */
+    /** A run file has a single schema, even when several sessions append to it. */
     public void appendTo(Path file) throws IOException {
         Path parent = file.toAbsolutePath().getParent();
         if (parent != null) Files.createDirectories(parent);
         String header = header();
-        boolean writeHeader = !Files.exists(file)
-                || !Files.readAllLines(file, StandardCharsets.UTF_8).contains(header);
+        boolean writeHeader = !Files.exists(file) || Files.size(file) == 0;
+        if (!writeHeader) {
+            try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                if (!header.equals(reader.readLine()))
+                    throw new IOException("Incompatible benchmark columns in " + file + ". Choose a new output file.");
+            }
+        }
         String text = (writeHeader ? header + System.lineSeparator() : "") + row() + System.lineSeparator();
         Files.writeString(file, text, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
     }
