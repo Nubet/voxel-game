@@ -15,6 +15,21 @@ import org.junit.jupiter.api.Test;
 
 class TerrainGeneratorTest {
     @Test
+    void integerColumnsDoNotAliasFractionalOrOutOfRangeNeighbors() {
+        var generator = new TerrainGenerator(42, TerrainConfig.classic());
+        var reference = new TerrainGenerator(42, TerrainConfig.classic());
+        for (int x : new int[] {Integer.MIN_VALUE, -129, -1, 0, 127, Integer.MAX_VALUE}) {
+            double neighbor = x + (x < 0 ? -.75 : .75);
+            double expectedNeighbor = reference.surfaceElevation(neighbor, -17);
+            double height = generator.surfaceElevation(x, -17);
+            assertNotEquals(height, expectedNeighbor);
+            assertEquals(expectedNeighbor, generator.surfaceElevation(neighbor, -17));
+            generator.surfaceElevation(x ^ 128, -17);
+            assertEquals(height, generator.surfaceElevation(x, -17));
+        }
+    }
+
+    @Test
     void highMountainSurfaceAndLodShareTheSameGlobalHeight() {
         TerrainGenerator generator = new TerrainGenerator(42, TerrainConfig.defaults());
         int wx = 0, wz = 0;
