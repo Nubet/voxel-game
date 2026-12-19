@@ -12,6 +12,26 @@ class RegionalHydrologyTest {
     private static final DoubleBinaryOperator GROUND = (x, z) -> 120 + .015 * x + .025 * z;
 
     @Test
+    void aRiverWinsAtTheLakeInletAndDisablingRiversKeepsTheBasin() {
+        int size = RegionalHydrology.CELL_SIZE;
+        DoubleBinaryOperator basin = (x, z) -> x >= 0 && x < size && z >= 0 && z < size ? 80 : 120;
+        var water = new RegionalHydrology(42, 28, 256, basin);
+        var node = water.node(0, 0);
+        var river = water.sample(node.x(), node.z(), 80);
+        var lake = water.sample(node.x(), node.z(), 80, false);
+        assertEquals(WaterKind.RIVER, river.kind());
+        assertEquals(WaterKind.LAKE, lake.kind());
+        assertEquals(river.waterLevel(), lake.waterLevel());
+        assertTrue(lake.height() < lake.waterLevel());
+        assertEquals(80, water.sample(node.x() + 160, node.z(), 80, false).height());
+
+        // A distant flat region must neither inherit nor invalidate the basin's shape.
+        double other = node.x() + 4 * RegionalHydrology.REGION_SIZE;
+        assertEquals(WaterKind.OCEAN, water.sample(other, node.z(), 120, false).kind());
+        assertEquals(lake, water.sample(node.x(), node.z(), 80, false));
+    }
+
+    @Test
     void riversCutDepressionsWithoutRaisingStoneWallsOrPerchedWater() {
         DoubleBinaryOperator terrain = (x, z) -> 100 + .01 * x + .02 * z + 45 * Math.sin(x * .012) * Math.cos(z * .009);
         var water = new RegionalHydrology(42, 28, 256, terrain);
