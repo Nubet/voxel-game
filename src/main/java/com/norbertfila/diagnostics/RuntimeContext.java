@@ -1,7 +1,8 @@
 package com.norbertfila.diagnostics;
 
 public final class RuntimeContext {
-    private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
+    // Each world creates its own generation, meshing and far-terrain workers.
+    private static final ThreadLocal<String> CURRENT = new InheritableThreadLocal<>();
 
     private RuntimeContext() {}
 
