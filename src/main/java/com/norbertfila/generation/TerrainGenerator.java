@@ -42,6 +42,8 @@ public final class TerrainGenerator implements TerrainSource {
     private final GenerationCache<TerrainSummary> featureSamples = new GenerationCache<>(8192);
     private final BadlandsLandforms badlandsLandforms;
     private final RegionalHydrology hydrology;
+    // Slope, coast and cave queries overlap the same integer columns. Fractional samples bypass this grid.
+    private final SampleGrid<GeographySample> geographyColumns = new SampleGrid<>(128);
     private final SmallWaterBodyClassifier waterBodies;
     private final GenerationCache<ClimateSample> tintClimates = new GenerationCache<>(4096);
     private final GenerationCache<byte[]> tintColumns = new GenerationCache<>(2048);
@@ -265,7 +267,7 @@ public final class TerrainGenerator implements TerrainSource {
 
     private ColumnSample columnSample(double worldX, double worldZ) {
         GeographySample geography = geographySample(worldX, worldZ);
-        ClimateSample climateSample = climate.sample(geography.x(), geography.z());
+        ClimateSample climateSample = geography.climate();
         int height = (int) Math.floor(geography.elevation());
         WaterKind waterKind = geography.waterKind();
         if (waterKind == WaterKind.OCEAN && height < geography.waterLevel())
@@ -280,7 +282,7 @@ public final class TerrainGenerator implements TerrainSource {
                 nearWater,
                 geography.waterLevel(),
                 waterKind,
-                boundedLandscape(worldX, worldZ).classicness());
+                geography.classicness());
         return new ColumnSample(
                 geography.elevation(),
                 climateSample,
@@ -293,14 +295,21 @@ public final class TerrainGenerator implements TerrainSource {
     }
 
     private GeographySample geographySample(double worldX, double worldZ) {
+        int x = (int) worldX, z = (int) worldZ;
+        if (worldX != x || worldZ != z) return computeGeography(worldX, worldZ);
+        var existing = geographyColumns.get(x, z);
+        if (existing != null) return existing;
+        return geographyColumns.put(x, z, computeGeography(x, z));
+    }
+
+    private GeographySample computeGeography(double worldX, double worldZ) {
         GeographySample base = baseSample(worldX, worldZ);
         if (config.landforms().amplitude() == 0) return base;
-        var climateBiome = biomeResolver.resolve(
-                climate.sample(base.x(), base.z()),
-                boundedLandscape(worldX, worldZ).classicness());
+        var climateBiome = biomeResolver.resolve(base.climate(), base.classicness());
         boolean rivers = climateBiome != BiomeType.DESERT && climateBiome != BiomeType.CLASSIC_DESERT;
         var water = hydrology.sample(worldX, worldZ, base.elevation(), rivers);
-        return new GeographySample(boundedHeight(water.height()), base.x(), base.z(), water.waterLevel(), water.kind());
+        return new GeographySample(
+                boundedHeight(water.height()), base.climate(), base.classicness(), water.waterLevel(), water.kind());
     }
 
     private GeographySample baseSample(double worldX, double worldZ) {
@@ -321,6 +330,7 @@ public final class TerrainGenerator implements TerrainSource {
         double hillScale = region.hills() + (1 - region.hills()) * landscape.classicness();
         double detailScale = region.details() + (1 - region.details()) * landscape.classicness();
         double detailHeight = detailScale * layer(details, config.details(), x, z);
+        var weather = climate.sample(x, z);
         double height = config.baseHeight()
                 + continentalLayer
                 + regionalElevation
@@ -328,9 +338,8 @@ public final class TerrainGenerator implements TerrainSource {
                 + detailHeight
                 + mountainHeight(x, z)
                         * landscape.mountains()
-                        * (1 - .85 * (1 - landscape.classicness()) * JungleRules.climateWeight(climate.sample(x, z)));
+                        * (1 - .85 * (1 - landscape.classicness()) * JungleRules.climateWeight(weather));
         if (config.landforms().amplitude() > 0) {
-            var weather = climate.sample(x, z);
             double aridity = mountainMask((weather.temperature() - .1) / .4, 0, 1)
                     * mountainMask((.2 - weather.humidity()) / .4, 0, 1);
             double dunes = 3 * Math.sin(x * .035 + 2 * Math.sin(z * .006)) * aridity;
@@ -355,7 +364,8 @@ public final class TerrainGenerator implements TerrainSource {
         }
         if (!Double.isFinite(height) || height < config.minHeight() || height > config.maxHeight())
             throw new IllegalStateException("Noise must produce finite values within [-1, 1]");
-        return new GeographySample(boundedHeight(height), x, z, waterLevel(), WaterKind.OCEAN);
+        return new GeographySample(
+                boundedHeight(height), weather, landscape.classicness(), waterLevel(), WaterKind.OCEAN);
     }
 
     private static double boundedHeight(double height) {
@@ -463,11 +473,15 @@ public final class TerrainGenerator implements TerrainSource {
     private boolean nearWater(int x, int z, int height, int level) {
         if (height < level) return true;
         if ((long) height - level > 2) return false;
-        for (int[] direction : new int[][] {{-2, 0}, {2, 0}, {0, -2}, {0, 2}}) {
-            var neighbor = geographySample((double) x + direction[0], (double) z + direction[1]);
-            if (neighbor.elevation() < neighbor.waterLevel()) return true;
-        }
-        return false;
+        return underwater((double) x - 2, z)
+                || underwater((double) x + 2, z)
+                || underwater(x, (double) z - 2)
+                || underwater(x, (double) z + 2);
+    }
+
+    private boolean underwater(double x, double z) {
+        var neighbor = geographySample(x, z);
+        return neighbor.elevation() < neighbor.waterLevel();
     }
 
     private double surfaceSlope(int worldX, int worldZ, double elevation) {
@@ -653,7 +667,8 @@ public final class TerrainGenerator implements TerrainSource {
         return origin;
     }
 
-    private record GeographySample(double elevation, double x, double z, int waterLevel, WaterKind waterKind) {}
+    private record GeographySample(
+            double elevation, ClimateSample climate, double classicness, int waterLevel, WaterKind waterKind) {}
 
     private record ColumnSample(
             double elevation,
