@@ -8,6 +8,21 @@ import org.junit.jupiter.api.Test;
 
 class WaterMesherTest {
     @Test
+    void submergedSectionsStayHiddenUntilTheWaterOrLavaSurfaceIsExposed() {
+        var mesher = new WaterMesher();
+        for (byte fluid : new byte[] {BlockId.WATER, BlockId.LAVA}) {
+            var filled = Chunk.uniform(fluid).snapshot();
+            var surrounded = new BlockNeighborhood(filled, filled, filled, filled, filled, filled, filled);
+            assertEquals(
+                    0, mesher.mesh(filled, surrounded, 0, 0, 0, ChunkMesh.WATER).quadCount());
+            var open = new BlockNeighborhood(filled, filled, filled, null, filled, filled, filled);
+            var mesh = mesher.mesh(filled, open, 0, 0, 0, ChunkMesh.WATER);
+            assertEquals(256, mesh.quadCount());
+            assertEquals(fluid == BlockId.LAVA ? 256 : 0, mesh.water().ranges().opaque());
+        }
+    }
+
+    @Test
     void emptyLayersClearOnlyRequestedGeometry() {
         var empty = new Chunk().snapshot();
         var mesher = new WaterMesher();
