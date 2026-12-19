@@ -43,7 +43,8 @@ public final class ChunkManager implements AutoCloseable {
 
     private static final long GENERATION_INTAKE_NANOS = 2_000_000;
     private static final int[][] FACE_OFFSETS = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    private static final ChunkSnapshot EMPTY_SECTION = new ChunkSnapshot(new byte[Chunk.BLOCK_BYTES], 0);
+    private static final ChunkSnapshot EMPTY_SECTION =
+            Chunk.uniform(BlockId.AIR).snapshot();
     private static final BlockNeighborhood EMPTY_NEIGHBORHOOD = BlockNeighborhood.centerOnly(EMPTY_SECTION);
 
     private final World world;

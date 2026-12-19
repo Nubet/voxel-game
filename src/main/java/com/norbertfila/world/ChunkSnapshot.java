@@ -11,6 +11,7 @@ public final class ChunkSnapshot {
     // Null for a chunk of one block type, which then reads as uniformBlock and costs no array.
     private final byte[] blocks;
     private final byte uniformBlock;
+    private final boolean containsFluid;
     private final byte[] waterData;
     private final long revision;
     private final long meshDependencyRevision;
@@ -25,34 +26,39 @@ public final class ChunkSnapshot {
     }
 
     ChunkSnapshot(byte[] blocks, byte[] waterData, long revision, long meshDependencyRevision) {
-        this(revision, meshDependencyRevision, validatedCopy(blocks), BlockId.AIR, validatedWater(blocks, waterData));
+        this(
+                revision,
+                meshDependencyRevision,
+                validatedCopy(blocks),
+                BlockId.AIR,
+                validatedWater(blocks, waterData),
+                null,
+                containsFluid(blocks));
     }
 
     /** Takes ownership of the arrays; callers must not keep or modify them. */
-    private ChunkSnapshot(
-            long revision, long meshDependencyRevision, byte[] blocks, byte uniformBlock, byte[] waterData) {
-        this(revision, meshDependencyRevision, blocks, uniformBlock, waterData, null);
-    }
-
     private ChunkSnapshot(
             long revision,
             long meshDependencyRevision,
             byte[] blocks,
             byte uniformBlock,
             byte[] waterData,
-            byte[] tints) {
+            byte[] tints,
+            boolean containsFluid) {
         this.blocks = blocks;
         this.uniformBlock = uniformBlock;
         this.waterData = waterData;
         this.revision = revision;
         this.meshDependencyRevision = meshDependencyRevision;
         this.tints = tints;
+        this.containsFluid = containsFluid;
     }
 
     ChunkSnapshot withTints(byte[] tints) {
         return this.tints == tints
                 ? this
-                : new ChunkSnapshot(revision, meshDependencyRevision, blocks, uniformBlock, waterData, tints);
+                : new ChunkSnapshot(
+                        revision, meshDependencyRevision, blocks, uniformBlock, waterData, tints, containsFluid);
     }
 
     public int tintIndex(int x, int z) {
@@ -60,18 +66,41 @@ public final class ChunkSnapshot {
         return tints == null ? 0 : tints[z * Chunk.SIZE + x];
     }
 
-    static ChunkSnapshot owning(byte[] blocks, byte[] waterData, long revision, long meshDependencyRevision) {
-        return new ChunkSnapshot(revision, meshDependencyRevision, blocks, BlockId.AIR, waterData);
+    static ChunkSnapshot owning(
+            byte[] blocks, byte[] waterData, long revision, long meshDependencyRevision, boolean containsFluid) {
+        return new ChunkSnapshot(revision, meshDependencyRevision, blocks, BlockId.AIR, waterData, null, containsFluid);
     }
 
     static ChunkSnapshot uniform(byte block, byte[] waterData, long revision, long meshDependencyRevision) {
-        return new ChunkSnapshot(revision, meshDependencyRevision, null, block, waterData);
+        return new ChunkSnapshot(
+                revision,
+                meshDependencyRevision,
+                null,
+                block,
+                waterData,
+                null,
+                BlockId.isFluid(Byte.toUnsignedInt(block)));
     }
 
     ChunkSnapshot withMeshDependencyRevision(long meshDependencyRevision) {
         return meshDependencyRevision == this.meshDependencyRevision
                 ? this
-                : new ChunkSnapshot(revision, meshDependencyRevision, blocks, uniformBlock, waterData, tints);
+                : new ChunkSnapshot(
+                        revision, meshDependencyRevision, blocks, uniformBlock, waterData, tints, containsFluid);
+    }
+
+    /** A known uniform block ID, or -1 for an array-backed snapshot. */
+    public int uniformBlock() {
+        return blocks == null ? Byte.toUnsignedInt(uniformBlock) : -1;
+    }
+
+    public boolean containsFluid() {
+        return containsFluid;
+    }
+
+    private static boolean containsFluid(byte[] blocks) {
+        for (byte block : blocks) if (BlockId.isFluid(Byte.toUnsignedInt(block))) return true;
+        return false;
     }
 
     /** Bytes of block and water arrays held by this snapshot, shared with snapshots of the same revision. */

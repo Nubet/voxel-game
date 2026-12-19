@@ -96,7 +96,7 @@ public final class Chunk {
             } else {
                 byte[] blocks = new byte[BLOCK_BYTES];
                 data.copyInto(blocks);
-                snapshot = ChunkSnapshot.owning(blocks, water, revision, meshDependencyRevision);
+                snapshot = ChunkSnapshot.owning(blocks, water, revision, meshDependencyRevision, containsWater());
             }
         }
         snapshot = snapshot.withTints(tints);
