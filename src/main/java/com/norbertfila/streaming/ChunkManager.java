@@ -83,7 +83,7 @@ public final class ChunkManager implements AutoCloseable {
     private final AtomicLong meshTokenSequence = new AtomicLong();
     private Consumer<ChunkPos> chunkLifecycleListener = ignored -> {};
     private long acceptedRemeshes;
-    private long generatedResults, meshResults, discardedResults, skippedMeshInputs, waterOnlyMeshes;
+    private long generatedResults, meshResults, discardedResults, skippedMeshInputs, waterOnlyMeshes, failedJobs;
     private final Latency generationLatency = new Latency(), visibleLatency = new Latency();
 
     public Metrics metrics() {
@@ -115,7 +115,8 @@ public final class ChunkManager implements AutoCloseable {
                 meshingScheduler.timings(),
                 generationLatency.histogram.snapshot(),
                 visibleLatency.histogram.snapshot(),
-                meshingScheduler.readyBytes(ChunkMesh::bytes));
+                meshingScheduler.readyBytes(ChunkMesh::bytes),
+                failedJobs);
     }
 
     public record Metrics(
@@ -145,7 +146,8 @@ public final class ChunkManager implements AutoCloseable {
             ChunkScheduler.Timings meshTimings,
             DurationHistogram.Snapshot generationDistribution,
             DurationHistogram.Snapshot uploadDistribution,
-            long readyMeshBytes) {}
+            long readyMeshBytes,
+            long failedJobs) {}
 
     /** Cumulative request-to-event latency: request to generated data, or request to first GPU upload. */
     public record LatencyTotals(long count, long totalNanos, long maxNanos) {}
@@ -335,6 +337,7 @@ public final class ChunkManager implements AutoCloseable {
                 index++) {
             ChunkTask.Outcome<ChunkData> outcome = generationScheduler.pollReady();
             if (outcome == null) break;
+            if (!outcome.succeeded()) failedJobs++;
             ChunkEntry entry = entries.get(outcome.position());
             if (entry == null || entry.generationToken() != outcome.token() || !outcome.succeeded()) {
                 if (entry != null && entry.generationToken() == outcome.token() && outcome.failure() != null) {
@@ -373,6 +376,7 @@ public final class ChunkManager implements AutoCloseable {
         for (int index = 0; index < meshBudget; index++) {
             ChunkTask.Outcome<ChunkMesh> outcome = meshingScheduler.pollReady();
             if (outcome == null) break;
+            if (!outcome.succeeded()) failedJobs++;
             ChunkEntry entry = entries.get(outcome.position());
             Long expectedToken = meshTokens.get(outcome.position());
             Chunk chunk = world.getChunk(outcome.position());
