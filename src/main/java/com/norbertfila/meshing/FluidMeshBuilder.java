@@ -6,8 +6,9 @@ import java.util.Arrays;
 
 /** Per-worker fluid visibility masks and surface heights. Only the finished records leave this builder. */
 final class FluidMeshBuilder implements WaterSurface.Samples {
+    private static final int TOP = 2;
     private static final int SIDE = Chunk.SIZE + 2;
-    private static final int CENTER = (1 << (Chunk.SIZE + 1)) - 2;
+    private static final int CENTER_BITS = (1 << (Chunk.SIZE + 1)) - 2;
     private static final boolean[] OCCLUDES = new boolean[256];
 
     static {
@@ -38,7 +39,7 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
         try {
             records.clear();
             sparseCount = snapshot.collectFluidCells(sparseCells);
-            if (sparseCount < 0) load();
+            if (sparseCount < 0) loadRows();
             if (snapshot.uniformBlock() != BlockId.WATER) append(BlockId.LAVA, lava);
             int opaque = records.size() / QuadMesh.Format.WATER.ints();
             if (snapshot.uniformBlock() != Byte.toUnsignedInt(BlockId.LAVA)) append(BlockId.WATER, water);
@@ -62,7 +63,7 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
     }
 
     // Bit x+1 represents cell x. The extra rows and bits are the six neighboring chunk faces.
-    private void load() {
+    private void loadRows() {
         var left = neighborhood.chunkAt(-1, 0, 0);
         var right = neighborhood.chunkAt(Chunk.SIZE, 0, 0);
         for (int y = -1; y <= Chunk.SIZE; y++) {
@@ -72,7 +73,7 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
                 int waterBits = 0, lavaBits = 0, solidBits = 0;
                 if (row == null) {
                     // Keep top faces under missing chunks. Far terrain covers the sides.
-                    if (y != Chunk.SIZE) solidBits = CENTER;
+                    if (y != Chunk.SIZE) solidBits = CENTER_BITS;
                 } else {
                     int ly = Math.floorMod(y, Chunk.SIZE), lz = Math.floorMod(z, Chunk.SIZE);
                     boolean inside = ly == y && lz == z;
@@ -97,17 +98,17 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
     }
 
     private int visible(int[] fluidRows, int i) {
-        int row = fluidRows[i] & CENTER;
+        int row = fluidRows[i] & CENTER_BITS;
         if (row == 0) return 0;
         int adjacent = blocked[i] | fluidRows[i];
         faces[0] = row & ~(adjacent >>> 1);
         faces[1] = row & ~(adjacent << 1);
         // Even an opaque ceiling can leave a gap above a fractional surface.
-        faces[2] = row & ~fluidRows[i + SIDE];
+        faces[TOP] = row & ~fluidRows[i + SIDE];
         faces[3] = row & ~(blocked[i - SIDE] | fluidRows[i - SIDE]);
         faces[4] = row & ~(blocked[i + 1] | fluidRows[i + 1]);
         faces[5] = row & ~(blocked[i - 1] | fluidRows[i - 1]);
-        return faces[0] | faces[1] | faces[2] | faces[3] | faces[4] | faces[5];
+        return faces[0] | faces[1] | faces[TOP] | faces[3] | faces[4] | faces[5];
     }
 
     private void append(byte block, int[] rows) {
@@ -135,7 +136,6 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
         }
     }
 
-    /** Direct neighbor reads cost less than building masks for a handful of fluid cells. */
     private void sparseCell(int x, int y, int z) {
         boolean ceiling = false;
         for (int face = 0; face < 6; face++) {
@@ -143,14 +143,14 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
             int nx = x + normal[0], ny = y + normal[1], nz = z + normal[2];
             var chunk = neighborhood.chunkAt(nx, ny, nz);
             if (chunk == null) {
-                faces[face] = face == 2 ? 1 : 0;
+                faces[face] = face == TOP ? 1 : 0;
                 continue;
             }
             byte other = chunk.get(
                     Math.floorMod(nx, Chunk.SIZE), Math.floorMod(ny, Chunk.SIZE), Math.floorMod(nz, Chunk.SIZE));
             boolean solid = OCCLUDES[Byte.toUnsignedInt(other)];
-            if (face == 2) ceiling = solid;
-            faces[face] = other != fluid && (face == 2 || !solid) ? 1 : 0;
+            if (face == TOP) ceiling = solid;
+            faces[face] = other != fluid && (face == TOP || !solid) ? 1 : 0;
         }
         emit(x, y, z, 1, ceiling);
     }
@@ -168,14 +168,17 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
         }
         int index = z * (Chunk.SIZE + 1) + x;
         float height = corners[index];
-        if (height < 0) corners[index] = height = WaterSurface.corner(this, x, y, z);
+        if (height < 0) {
+            height = WaterSurface.corner(this, x, y, z);
+            corners[index] = height;
+        }
         return height;
     }
 
     private void emit(int x, int y, int z, int bit, boolean ceiling) {
         // Every corner includes this cell. A matching fluid above fills all four to the top.
         float a = 1, b = 1, c = 1, d = 1;
-        if ((faces[2] & bit) != 0) {
+        if ((faces[TOP] & bit) != 0) {
             a = height(x, y, z);
             b = height(x + 1, y, z);
             c = height(x + 1, y, z + 1);
@@ -184,11 +187,11 @@ final class FluidMeshBuilder implements WaterSurface.Samples {
         boolean falling = center.waterState(x, y, z) == WaterState.FALLING;
         for (int face = 0; face < 6; face++) {
             if ((faces[face] & bit) == 0) continue;
-            if (face == 2 && ceiling && a == 1 && b == 1 && c == 1 && d == 1) continue;
+            if (face == TOP && ceiling && a == 1 && b == 1 && c == 1 && d == 1) continue;
             records.add(QuadCodec.waterCell(x, y, z, face, falling, material.textureLayer(face)));
             records.add(QuadCodec.heights(a, b));
             records.add(QuadCodec.heights(c, d));
-            records.add(face == 2 ? flow(a, b, c, d) : 0);
+            records.add(face == TOP ? flow(a, b, c, d) : 0);
         }
     }
 
