@@ -39,7 +39,11 @@ public final class BlockLightSmoke {
             var neighborhood = world.blockNeighborhood(position);
             terrain.upload(
                     position, new WaterMesher().mesh(neighborhood.center(), neighborhood, 0, 0, 0, ChunkMesh.ALL));
-            var light = new BlockLighting(world).update(new BlockPos(8, 1, 8), new BlockPos(8, 2, 8), 0);
+            var lighting = new BlockLighting(world);
+            world.setBlockChangeListener(lighting::onBlockChanged);
+            var feet = new BlockPos(8, 1, 8);
+            var eye = new BlockPos(8, 2, 8);
+            var light = lighting.update(feet, eye, 0);
             check(light.level(8, 1, 8) == 14 && light.level(11, 1, 8) == 11, "Torch light did not spread");
             check(light.level(13, 1, 8) == 0, "Torch light passed through the wall");
             var view = new Matrix4f()
@@ -61,6 +65,25 @@ public final class BlockLightSmoke {
                     "Torch did not light the floor");
             int litSide = brightness(lit, 160, SIZE / 2);
             check(litSide > 2 * brightness(dark, 160, SIZE / 2), "Torch did not reach three blocks away");
+            // Grow the texture, shrink the active bounds, then clear the field entirely.
+            var second = new BlockPos(1, 1, 1);
+            world.setBlock(second, BlockId.TORCH, 64);
+            for (int i = 0; i < 6; i++) lighting.update(feet, eye, 0);
+            var larger = lighting.update(feet, eye, 0);
+            check(larger.placed().sizeX() > light.placed().sizeX(), "Second torch did not expand the field");
+            terrain.blockLight(larger);
+            world.setBlock(second, BlockId.AIR, 64);
+            for (int i = 0; i < 6; i++) lighting.update(feet, eye, 0);
+            terrain.blockLight(lighting.update(feet, eye, 0));
+            clear();
+            terrain.render(view, 8.5, 14, 8.5, 0);
+            check(lit.equals(capture()), "Shrinking the light volume left stale texels");
+            world.setBlock(feet, BlockId.AIR, 64);
+            for (int i = 0; i < 6; i++) lighting.update(feet, eye, 0);
+            terrain.blockLight(lighting.update(feet, eye, 0));
+            clear();
+            terrain.render(view, 8.5, 14, 8.5, 0);
+            check(dark.equals(capture()), "Removing the last torch did not restore darkness");
             check(glGetError() == GL_NO_ERROR, "OpenGL error");
         }
     }
