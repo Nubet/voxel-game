@@ -5,9 +5,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.norbertfila.world.*;
 import java.util.Arrays;
 import java.util.List;
+import java.util.zip.CRC32;
 import org.junit.jupiter.api.Test;
 
 class OreGeneratorTest {
+    @Test
+    void cachedVeinsMatchTheOriginalPerSectionGeneratorAtColumnAndWorldEdges() {
+        var generator = new OreGenerator(123);
+        var crc = new CRC32();
+        for (int x : new int[] {Integer.MIN_VALUE / Chunk.SIZE, -1, 0, 1, Integer.MAX_VALUE / Chunk.SIZE})
+            for (int z = -1; z <= 1; z++)
+                for (int y = -4; y <= 3; y++) crc.update(generate(generator, new ChunkPos(x, y, z)));
+        assertEquals(3_829_422_059L, crc.getValue());
+    }
+
     @Test
     void deterministicAcrossSeedsOrderAndWorkersWithEveryOreInItsHeightRange() {
         var generator = new OreGenerator(42);
