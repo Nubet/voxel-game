@@ -85,6 +85,7 @@ public final class HeadlessBenchmark {
         var identity = new WorldIdentity(runId, options.seed, "default", terrain.generatorVersion());
         var demand =
                 new ViewDemand(options.rd, WorldBounds.MIN_CHUNK_Y, WorldBounds.MAX_CHUNK_Y, ViewDemand.Shape.SQUARE);
+        int simulationDistance = Math.min(options.rd, GameSettings.DEFAULT_SIMULATION_DISTANCE);
         emit(event("started")
                 .put("generatorVersion", terrain.generatorVersion())
                 .put("targetTicks", options.ticks)
@@ -93,7 +94,15 @@ public final class HeadlessBenchmark {
                 .put("generationWorkers", options.workers.generation())
                 .put("meshWorkers", options.workers.meshing())
                 .put("farWorkers", options.workers.far())
-                .put("java", Runtime.version().toString()));
+                .put("simulationDistance", simulationDistance)
+                .put("java", Runtime.version().toString())
+                .put("os", System.getProperty("os.name") + " " + System.getProperty("os.arch"))
+                .put("cpus", Runtime.getRuntime().availableProcessors())
+                .put("maxHeapBytes", Runtime.getRuntime().maxMemory())
+                .put(
+                        "jfr",
+                        ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+                                .anyMatch(arg -> arg.startsWith("-XX:StartFlightRecording"))));
         Path save = Files.createTempFile("voxel-benchmark-", ".vxl");
         try (var io = new WorldIo()) {
             WorldStateCodec.write(save, WorldSnapshot.initial(identity, Instant.now()));
@@ -101,16 +110,7 @@ public final class HeadlessBenchmark {
                     new WorldRuntime(terrain, new WaterMesher(), demand, save, io, options.workers, this::published);
             try {
                 runtime.controls(new WorldRuntime.Controls(
-                        PlayerInput.NONE,
-                        0,
-                        0,
-                        false,
-                        false,
-                        options.rd,
-                        0,
-                        false,
-                        options.far,
-                        Math.min(options.rd, GameSettings.DEFAULT_SIMULATION_DISTANCE)));
+                        PlayerInput.NONE, 0, 0, false, false, options.rd, 0, false, options.far, simulationDistance));
                 while (!runtime.isStopped() && runtime.state() != WorldRuntime.State.SAVE_ERROR) {
                     if (System.nanoTime() - start > options.timeout.toNanos())
                         throw new IllegalStateException("Headless benchmark timed out after " + options.timeout);
@@ -240,7 +240,7 @@ public final class HeadlessBenchmark {
 
     private JsonLine event(String name) {
         return new JsonLine()
-                .put("schema", 1)
+                .put("schema", 2)
                 .put("runId", runId.toString())
                 .put("event", name)
                 .put("elapsedNs", System.nanoTime() - start)
