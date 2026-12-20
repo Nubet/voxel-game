@@ -112,8 +112,10 @@ public final class FluidSimulator {
         }
         Set<ChunkPos> dirty = new TreeSet<>(CHUNK_ORDER), levelDirty = new TreeSet<>(CHUNK_ORDER);
         int[] changed = {0};
+        Set<ChunkPos> missing = new LinkedHashSet<>();
         int processed = scheduler.processDue(tick, position -> {
-            Set<ChunkPos> missing = new LinkedHashSet<>();
+            if (FluidFlowRules.stable(world, position)) return;
+            missing.clear();
             var update = FluidFlowRules.nextUpdate(world, position, missing, extended);
             byte fluid = update.fluid();
             int next = update.state();

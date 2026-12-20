@@ -2,6 +2,7 @@ package com.norbertfila.fluid;
 
 import com.norbertfila.world.BlockId;
 import com.norbertfila.world.BlockPos;
+import com.norbertfila.world.Chunk;
 import com.norbertfila.world.ChunkPos;
 import com.norbertfila.world.Coordinates;
 import com.norbertfila.world.PlantRules;
@@ -185,14 +186,31 @@ final class FluidFlowRules {
         return state == WaterState.SOURCE || state == BLOCKED;
     }
 
+    static boolean stable(World world, BlockPos position) {
+        Chunk chunk = world.getChunk(Coordinates.worldToChunk(position));
+        if (chunk == null) return false;
+        BlockPos p = Coordinates.worldToLocal(position);
+        // No donor can reach this cell if the entire neighborhood lies in one dry section.
+        if (!chunk.containsWater()
+                && p.x() > 0
+                && p.x() < Chunk.SIZE - 1
+                && p.z() > 0
+                && p.z() < Chunk.SIZE - 1
+                && p.y() < Chunk.SIZE - 1) return true;
+        byte block = chunk.get(p.x(), p.y(), p.z());
+        if (BlockId.isFluid(block)) return chunk.waterState(p.x(), p.y(), p.z()) == WaterState.SOURCE;
+        return block != BlockId.AIR && !PlantRules.isPlant(block);
+    }
+
     private static int state(World world, BlockPos position, byte fluid) {
         if (position == null || !WorldBounds.containsY(position.y())) return BLOCKED;
-        ChunkPos chunk = Coordinates.worldToChunk(position);
-        if (!world.hasChunk(chunk)) return UNAVAILABLE;
-        int block = world.getBlock(position).orElseThrow();
-        if (block == BlockId.AIR || PlantRules.isPlant((byte) block)) return WaterState.EMPTY;
-        if (block != Byte.toUnsignedInt(fluid)) return BLOCKED;
-        return world.getWaterState(position).orElseThrow();
+        Chunk chunk = world.getChunk(Coordinates.worldToChunk(position));
+        if (chunk == null) return UNAVAILABLE;
+        BlockPos local = Coordinates.worldToLocal(position);
+        byte block = chunk.get(local.x(), local.y(), local.z());
+        if (block == BlockId.AIR || PlantRules.isPlant(block)) return WaterState.EMPTY;
+        if (block != fluid) return BLOCKED;
+        return chunk.waterState(local.x(), local.y(), local.z());
     }
 
     static BlockPos offset(BlockPos position, int dx, int dy, int dz) {

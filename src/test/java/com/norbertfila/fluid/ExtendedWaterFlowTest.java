@@ -152,6 +152,36 @@ class ExtendedWaterFlowTest {
     }
 
     @Test
+    void drySectionStillReceivesFallingWaterAfterDeferringAnUnloadedNeighbor() {
+        var world = new World();
+        world.putChunk(new ChunkPos(0, 0, 0), new Chunk());
+        world.putChunk(new ChunkPos(0, 1, 0), new Chunk());
+        world.setBlock(new BlockPos(5, 16, 5), BlockId.WATER, 64);
+        var edge = new BlockPos(0, 4, 4);
+        var opposite = new BlockPos(15, 4, 4);
+        var below = new BlockPos(5, 15, 5);
+        var simulator = new FluidSimulator(world, 64, 2000, true);
+        simulator.restore(new FluidSnapshot(
+                0,
+                List.of(
+                        new FluidSnapshot.Update(edge, 1, List.of()),
+                        new FluidSnapshot.Update(opposite, 1, List.of()),
+                        new FluidSnapshot.Update(below, 1, List.of()))));
+
+        var result = simulator.tick(1);
+
+        assertEquals(3, result.processedUpdates());
+        assertEquals(1, result.changedBlocks());
+        assertEquals(2, simulator.deferredUpdates());
+        var deferred = simulator.snapshot(1).updates().stream()
+                .filter(update -> !update.missingChunks().isEmpty())
+                .toList();
+        assertEquals(List.of(new ChunkPos(-1, 0, 0)), deferred.getFirst().missingChunks());
+        assertEquals(List.of(new ChunkPos(1, 0, 0)), deferred.getLast().missingChunks());
+        assertEquals(WaterState.FALLING, world.getWaterState(below).orElseThrow());
+    }
+
+    @Test
     void remoteSupportEditChangesRoutesAndOrphanFlowStillDrains() {
         World world = floor();
         for (int cx = -1; cx <= 1; cx++)
