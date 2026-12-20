@@ -304,7 +304,7 @@ public final class WorldRuntime implements AutoCloseable {
             PlayerInputBuffer input = new PlayerInputBuffer();
             Map<Long, ChunkManager.MeshResult> outstanding = new LinkedHashMap<>();
             Map<Long, Long> issuedAt = new HashMap<>();
-            FluidSimulator.Metrics[] fluidMetrics = {water.metrics(tick[0])};
+            FluidSimulator.Metrics[] fluidMetrics = new FluidSimulator.Metrics[1];
             long[] estimatedChunkBytes = {0};
             BlockBreaking breaking = new BlockBreaking(world);
             var commands = new GameCommands();
@@ -776,7 +776,9 @@ public final class WorldRuntime implements AutoCloseable {
                                     explosionDirty.clear();
                                 }
                             }
-                            if (tick[0] % 15 == 0)
+                            // The gameplay tick can stay at zero for the entire loading screen or pause.
+                            long publication = clock.tickCount() - 1;
+                            if (publication % 15 == 0)
                                 feetLight[0] = LightSample.at(
                                         mobLifecycle.light(),
                                         new BlockPos(
@@ -820,7 +822,7 @@ public final class WorldRuntime implements AutoCloseable {
                                 outstandingBytes += mesh.bytes();
                                 if (chunks.isCurrentMesh(mesh)) valid.put(entry.getKey(), mesh);
                             }
-                            if (tick[0] % 60 == 0) {
+                            if (publication % FixedSimulation.TICKS_PER_SECOND == 0) {
                                 fluidMetrics[0] = water.metrics(tick[0]);
                                 estimatedChunkBytes[0] = world.estimatedBytes();
                             }
