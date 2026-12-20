@@ -757,6 +757,51 @@ class ChunkManagerTest {
     }
 
     @Test
+    void skipsNewAirExceptTheFirstViewButStillUploadsEditsAndClears() throws Exception {
+        var world = new World();
+        var view = new ChunkPos(0, 0, 0);
+        var demand = new ViewDemand(0, 0, 1, ViewDemand.Shape.SQUARE);
+        try (var manager = new ChunkManager(world, emptyGenerator(), demand)) {
+            manager.skipEmptyInitialUploadsExcept(view);
+            manager.update(view);
+            assertEquals(2, manager.awaitGeneration(Duration.ofSeconds(2)));
+            assertEquals(1, manager.metrics().acceptedRemeshes());
+            assertEquals(1, manager.metrics().emptySections());
+            assertEquals(0, manager.metrics().visibleLatency().count());
+            var first = awaitMesh(manager).meshes().getFirst();
+            assertEquals(view, first.position());
+            assertFalse(manager.coverage().drawn(0, 0));
+            assertTrue(manager.markUploaded(first));
+            assertTrue(manager.coverage().drawn(0, 0));
+            assertEquals(1, manager.metrics().visibleLatency().count());
+
+            var edit = new WorldEdit(world, 8);
+            var position = new BlockPos(8, 24, 8);
+            manager.requestRemesh(edit.setBlock(position, BlockId.STONE));
+            var filled = awaitMesh(manager).meshes().getFirst();
+            assertEquals(new ChunkPos(0, 1, 0), filled.position());
+            assertEquals(6, filled.mesh().quadCount());
+            assertTrue(manager.markUploaded(filled));
+            manager.requestRemesh(edit.setBlock(position, BlockId.AIR));
+            var cleared = awaitMesh(manager).meshes().getFirst();
+            assertEquals(filled.position(), cleared.position());
+            assertEquals(ChunkMesh.ALL, cleared.mesh().parts());
+            assertEquals(0, cleared.mesh().quadCount());
+            assertTrue(manager.markUploaded(cleared));
+            assertTrue(manager.coverage().drawn(0, 0));
+            assertEquals(1, manager.metrics().emptySections());
+            assertEquals(1, manager.metrics().visibleLatency().count());
+
+            manager.update(new ChunkPos(100, 0, 0));
+            manager.awaitGeneration(Duration.ofSeconds(2));
+            assertFalse(manager.coverage().drawn(0, 0));
+            assertTrue(manager.coverage().drawn(100, 0));
+            assertEquals(0, manager.metrics().meshOutstanding());
+            assertEquals(3, manager.metrics().emptySections());
+        }
+    }
+
+    @Test
     void columnCountsAsDrawnOnlyOnceEverySectionIsUploadedAndStopsAfterEviction() {
         try (ChunkManager manager =
                 new ChunkManager(new World(), emptyGenerator(), new ViewDemand(0, 0, 1, ViewDemand.Shape.SQUARE))) {
