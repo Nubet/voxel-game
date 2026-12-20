@@ -69,6 +69,9 @@ class HeadlessBenchmarkTest {
         var end = events.getLast();
         assertTrue(end.contains("\"event\":\"complete\""));
         assertTrue(end.contains("\"saveSequence\":1,"));
+        assertTrue(end.contains("\"savedRevision\":1,"));
+        assertTrue(end.contains("\"saveFailed\":false,"));
+        assertTrue(end.matches(".*\"saveNs\":[1-9][0-9]*,.*"));
         assertFalse(end.contains("\"editedSections\":0,"));
         assertTrue(end.contains("\"tickP95Ms\":"));
     }

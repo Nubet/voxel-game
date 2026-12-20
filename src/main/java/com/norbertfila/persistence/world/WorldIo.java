@@ -37,8 +37,10 @@ public final class WorldIo implements AutoCloseable {
                 WorldStateCodec.read(path, WorldStateCodec.readHeader(path).identity()));
     }
 
-    public CompletableFuture<Void> write(Path path, WorldSnapshot snapshot) {
+    /** Returns the time spent checking and writing the snapshot on the I/O thread, in nanoseconds. */
+    public CompletableFuture<Long> write(Path path, WorldSnapshot snapshot) {
         return submit(() -> {
+            long start = System.nanoTime();
             var header = WorldStateCodec.readHeader(path);
             header.requireIdentity(snapshot.identity());
             if (header.sequence() == snapshot.sequence()) {
@@ -48,7 +50,7 @@ public final class WorldIo implements AutoCloseable {
                 if (header.sequence() > snapshot.sequence()) throw new IOException("Stale snapshot sequence");
                 writer.write(path, snapshot);
             }
-            return null;
+            return System.nanoTime() - start;
         });
     }
 

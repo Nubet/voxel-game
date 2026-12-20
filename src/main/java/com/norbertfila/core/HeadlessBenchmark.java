@@ -5,6 +5,7 @@ import com.norbertfila.diagnostics.JsonLine;
 import com.norbertfila.generation.TerrainConfig;
 import com.norbertfila.generation.TerrainGenerator;
 import com.norbertfila.meshing.WaterMesher;
+import com.norbertfila.persistence.SaveScheduler;
 import com.norbertfila.persistence.world.*;
 import com.norbertfila.player.PlayerInput;
 import com.norbertfila.player.PlayerState;
@@ -132,7 +133,8 @@ public final class HeadlessBenchmark {
             long readNanos = System.nanoTime() - readStart;
             if (samples != options.ticks || !restored.equals(runtime.retainedSnapshot()))
                 throw new IllegalStateException("Incomplete run or inconsistent save");
-            emit(metrics("complete", runtime.frame())
+            // The final save completes after the last simulation frame.
+            emit(metrics("complete", runtime.frame(), runtime.saveMetrics())
                     .put("saveBytes", Files.size(save))
                     .put("saveSequence", restored.sequence())
                     .put("editedSections", restored.deltas().size())
@@ -173,17 +175,17 @@ public final class HeadlessBenchmark {
         }
         long now = System.nanoTime();
         if (now - lastReport >= 1_000_000_000L) {
-            emit(metrics("progress", frame));
+            emit(metrics("progress", frame, m.save()));
             lastReport = now;
         }
         if (spawnNanos < 0 && frame.ready() && initialMesh) {
             spawnNanos = now - start;
-            emit(metrics("spawnReady", frame));
+            emit(metrics("spawnReady", frame, m.save()));
         }
         if (settledNanos < 0) {
             if (spawnNanos < 0 || !settled(frame)) return;
             settledNanos = now - start;
-            emit(metrics("settled", frame));
+            emit(metrics("settled", frame, m.save()));
             if (!runtime.activate()) throw new IllegalStateException("World activation failed");
             var p = frame.playerState().position();
             int y = (int) Math.floor(p.y()) - 1;
@@ -198,7 +200,7 @@ public final class HeadlessBenchmark {
             waterUpdates += m.waterProcessed();
             tickMax = Math.max(tickMax, m.tickNanos());
             if (m.tickNanos() > 1_000_000_000L / FixedSimulation.TICKS_PER_SECOND) overBudget++;
-            if (options.every > 0 && samples % options.every == 0) emit(metrics("tick", frame));
+            if (options.every > 0 && samples % options.every == 0) emit(metrics("tick", frame, m.save()));
             if (samples == options.ticks) {
                 runtime.requestStop();
                 return;
@@ -248,8 +250,8 @@ public final class HeadlessBenchmark {
                 .put("far", options.far);
     }
 
-    private JsonLine metrics(String name, WorldRuntime.Frame frame) {
-        return RuntimeTelemetry.append(event(name), frame)
+    private JsonLine metrics(String name, WorldRuntime.Frame frame, SaveScheduler.Metrics save) {
+        return RuntimeTelemetry.append(event(name), frame, save)
                 .put("allocatedBytes", initialAllocation < 0 ? -1 : allocatedBytes() - initialAllocation)
                 .put("spawnReadyNs", spawnNanos)
                 .put("settledNs", settledNanos)

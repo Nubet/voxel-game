@@ -48,6 +48,7 @@ class SaveSchedulerTest {
             assertEquals(snapshot(3), TestWorlds.load(path));
             assertEquals(2, calls.get());
             assertEquals(3, saves.metrics().savedRevision());
+            assertTrue(saves.metrics().workerNanos() > 0);
         } finally {
             release.countDown();
         }
@@ -110,7 +111,7 @@ class SaveSchedulerTest {
             var overflow = io.read(path);
             assertTrue(overflow.isCompletedExceptionally());
             release.countDown();
-            write.get(5, TimeUnit.SECONDS);
+            assertTrue(write.get(5, TimeUnit.SECONDS) > 0);
             for (var read : reads) assertEquals(snapshot(1), read.get(5, TimeUnit.SECONDS));
         } finally {
             release.countDown();
