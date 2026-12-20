@@ -7,10 +7,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.TreeSet;
 
 public final class WorldEdit {
     private static final Comparator<ChunkPos> ORDER =
             Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::y).thenComparingInt(ChunkPos::z);
+
+    private static final int[][] PLANT_NEIGHBORS = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
+    private static final int[][] HORIZONTAL = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
     private final World world;
     private final int farTileSize;
@@ -38,16 +42,15 @@ public final class WorldEdit {
                 && world.getWaterState(position).orElseThrow() == waterState)
             return new BlockChangeResult(BlockChangeResult.Status.UNCHANGED, previous, List.of(), revision(position));
         world.setBlock(position, value, waterState, farTileSize);
-        Set<ChunkPos> dirty = new LinkedHashSet<>();
-        dirty.add(chunk);
+        List<ChunkPos> dirty = affectedChunks(chunk, Coordinates.worldToLocal(position));
         if (value == BlockId.TALL_GRASS || value == BlockId.LARGE_FERN) {
             var upper = new BlockPos(position.x(), position.y() + 1, position.z());
             if (world.getBlock(upper).isPresent())
-                dirty.addAll(
-                        setBlock(upper, value == BlockId.TALL_GRASS ? BlockId.TALL_GRASS_TOP : BlockId.LARGE_FERN_TOP)
-                                .dirtyChunks());
+                dirty = merge(
+                        dirty,
+                        setBlock(upper, value == BlockId.TALL_GRASS ? BlockId.TALL_GRASS_TOP : BlockId.LARGE_FERN_TOP));
         }
-        for (int[] d : new int[][] {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}) {
+        for (int[] d : PLANT_NEIGHBORS) {
             long x = (long) position.x() + d[0], y = (long) position.y() + d[1], z = (long) position.z() + d[2];
             if (x < Integer.MIN_VALUE
                     || x > Integer.MAX_VALUE
@@ -59,15 +62,7 @@ public final class WorldEdit {
             var neighbor = world.getBlock(p);
             if (neighbor.isPresent()
                     && PlantRules.isPlant((byte) neighbor.getAsInt())
-                    && PlantRules.unsupported(world, p))
-                dirty.addAll(setBlock(p, BlockId.AIR).dirtyChunks());
-        }
-        BlockPos local = Coordinates.worldToLocal(position);
-        for (ChunkPos neighbor : World.meshNeighbors(chunk)) {
-            int dx = neighbor.x() - chunk.x(), dy = neighbor.y() - chunk.y(), dz = neighbor.z() - chunk.z();
-            if ((dx == 0 || (dx < 0 ? local.x() == 0 : local.x() == Chunk.SIZE - 1))
-                    && (dy == 0 || (dy < 0 ? local.y() == 0 : local.y() == Chunk.SIZE - 1))
-                    && (dz == 0 || (dz < 0 ? local.z() == 0 : local.z() == Chunk.SIZE - 1))) dirty.add(neighbor);
+                    && PlantRules.unsupported(world, p)) dirty = merge(dirty, setBlock(p, BlockId.AIR));
         }
         for (ChunkPos dirtyPosition : dirty) {
             if (dirtyPosition.equals(chunk)) continue;
@@ -78,10 +73,9 @@ public final class WorldEdit {
             BlockPos above = new BlockPos(position.x(), position.y() + 1, position.z());
             if (world.hasChunk(Coordinates.worldToChunk(above))
                     && PlantRules.isPlant((byte) world.getBlock(above).orElseThrow())
-                    && PlantRules.unsupported(world, above))
-                dirty.addAll(setBlock(above, BlockId.AIR).dirtyChunks());
+                    && PlantRules.unsupported(world, above)) dirty = merge(dirty, setBlock(above, BlockId.AIR));
             if (previous.orElseThrow() == BlockId.WATER && value != BlockId.WATER)
-                for (int[] d : new int[][] {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+                for (int[] d : HORIZONTAL) {
                     long x = (long) position.x() + d[0], z = (long) position.z() + d[1];
                     if (x < Integer.MIN_VALUE
                             || x > Integer.MAX_VALUE
@@ -89,19 +83,46 @@ public final class WorldEdit {
                             || z > Integer.MAX_VALUE) continue;
                     BlockPos reed = new BlockPos((int) x, position.y() + 1, (int) z);
                     if (world.getBlock(reed).orElse(BlockId.AIR) == BlockId.REED && PlantRules.unsupported(world, reed))
-                        dirty.addAll(setBlock(reed, BlockId.AIR).dirtyChunks());
+                        dirty = merge(dirty, setBlock(reed, BlockId.AIR));
                 }
         }
-        List<ChunkPos> ordered = new ArrayList<>(dirty);
-        ordered.sort(ORDER);
-        return new BlockChangeResult(BlockChangeResult.Status.CHANGED, previous, ordered, revision(position));
+        return new BlockChangeResult(BlockChangeResult.Status.CHANGED, previous, dirty, revision(position));
+    }
+
+    private static List<ChunkPos> affectedChunks(ChunkPos center, BlockPos local) {
+        int x = boundary(local.x()), y = boundary(local.y()), z = boundary(local.z());
+        if (x == 0 && y == 0 && z == 0) return List.of(center);
+
+        // Visit the sections sharing this face, edge or corner in the same order as ORDER.
+        List<ChunkPos> chunks = new ArrayList<>(8);
+        for (int dx = Math.min(0, x); dx <= Math.max(0, x); dx++)
+            for (int dy = Math.min(0, y); dy <= Math.max(0, y); dy++)
+                for (int dz = Math.min(0, z); dz <= Math.max(0, z); dz++)
+                    chunks.add(
+                            dx == 0 && dy == 0 && dz == 0
+                                    ? center
+                                    : new ChunkPos(center.x() + dx, center.y() + dy, center.z() + dz));
+        return chunks;
+    }
+
+    private static int boundary(int local) {
+        if (local == 0) return -1;
+        return local == Chunk.SIZE - 1 ? 1 : 0;
+    }
+
+    private static List<ChunkPos> merge(List<ChunkPos> dirty, BlockChangeResult plantChange) {
+        if (dirty.containsAll(plantChange.dirtyChunks())) return dirty;
+        var combined = new TreeSet<>(ORDER);
+        combined.addAll(dirty);
+        combined.addAll(plantChange.dirtyChunks());
+        return List.copyOf(combined);
     }
 
     public List<ChunkPos> validatePlants(ChunkPos loaded) {
         if (!world.hasChunk(loaded)) return List.of();
         Set<ChunkPos> dirty = new LinkedHashSet<>();
         validatePlantsIn(loaded, 0, Chunk.SIZE, dirty);
-        for (int[] d : new int[][] {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+        for (int[] d : HORIZONTAL) {
             long x = (long) loaded.x() + d[0], z = (long) loaded.z() + d[1];
             if (x < Integer.MIN_VALUE || x > Integer.MAX_VALUE || z < Integer.MIN_VALUE || z > Integer.MAX_VALUE)
                 continue;

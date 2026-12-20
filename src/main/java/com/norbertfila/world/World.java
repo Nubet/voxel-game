@@ -98,12 +98,6 @@ public final class World {
         });
     }
 
-    public static List<ChunkPos> meshNeighbors(ChunkPos position) {
-        var neighbors = new java.util.ArrayList<ChunkPos>(26);
-        visitNeighbors(position, (p, face) -> neighbors.add(p));
-        return List.copyOf(neighbors);
-    }
-
     private static void visitNeighbors(ChunkPos position, BiConsumer<ChunkPos, Boolean> visitor) {
         for (int dx = -1; dx <= 1; dx++)
             for (int dy = -1; dy <= 1; dy++)

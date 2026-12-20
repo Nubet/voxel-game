@@ -89,6 +89,25 @@ class WorldEditTest {
     }
 
     @Test
+    void mergesPlantRemovalsAcrossSectionBoundariesInCoordinateOrder() {
+        var world = new World();
+        world.putChunk(new ChunkPos(-1, 0, 0), new Chunk());
+        world.putChunk(new ChunkPos(-1, 1, 0), new Chunk());
+        var edit = new WorldEdit(world, 8);
+        var ground = new BlockPos(-16, 13, 3);
+        edit.setBlock(ground, BlockId.SAND);
+        for (int y = 14; y <= 16; y++) edit.setBlock(new BlockPos(-16, y, 3), BlockId.CACTUS);
+
+        var result = edit.setBlock(ground, BlockId.AIR);
+
+        assertEquals(
+                List.of(new ChunkPos(-2, 0, 0), new ChunkPos(-2, 1, 0), new ChunkPos(-1, 0, 0), new ChunkPos(-1, 1, 0)),
+                result.dirtyChunks());
+        for (int y = 14; y <= 16; y++)
+            assertEquals(BlockId.AIR, world.getBlock(new BlockPos(-16, y, 3)).orElseThrow());
+    }
+
+    @Test
     void editsResidentBlockAndAdvancesItsRevision() {
         World world = new World();
         world.putChunk(new ChunkPos(0, 0, 0), new Chunk());
