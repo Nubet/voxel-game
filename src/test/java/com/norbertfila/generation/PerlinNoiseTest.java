@@ -11,6 +11,10 @@ class PerlinNoiseTest {
         assertEquals(.2201701284503913, noise.sample(.25, .75), 1e-15);
         assertEquals(-.011829423536565908, noise.sample(-1.25, 3.5), 1e-15);
         assertEquals(-.25, noise.sample(-17.5, -31.75), 1e-15);
+        assertEquals(.1291700154542923, noise.sample(-2.125, .25), 1e-15);
+        assertEquals(.17050127100385648, noise.sample(.25, -2.125), 1e-15);
+        assertEquals(.05979735796109889, noise.sample(0x1p49 + .25, -0x1p50 + .5), 1e-15);
+        assertEquals(-0.0, noise.sample(0, -8));
     }
 
     @Test
