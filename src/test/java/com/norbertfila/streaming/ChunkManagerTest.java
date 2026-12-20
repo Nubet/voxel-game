@@ -179,6 +179,23 @@ class ChunkManagerTest {
     }
 
     @Test
+    void airNeighborsDoNotCancelAnEmptyMeshWaitingForUpload() throws Exception {
+        var world = new World();
+        var center = new ChunkPos(0, 0, 0);
+        try (var manager =
+                new ChunkManager(world, emptyGenerator(), new ViewDemand(0, 0, 0, ViewDemand.Shape.SQUARE))) {
+            manager.update(center);
+            var first = awaitMesh(manager).meshes().getFirst();
+            manager.update(new ChunkPos(1, 0, 0));
+            manager.awaitGeneration(Duration.ofSeconds(5));
+            assertTrue(world.hasChunk(new ChunkPos(1, 0, 0)));
+            assertTrue(manager.markUploaded(first));
+            assertEquals(0, world.getChunk(center).meshDependencyRevision());
+            assertEquals(0, manager.metrics().pendingRemesh());
+        }
+    }
+
+    @Test
     void neighborChangesInvalidateQueuedGeometryWithoutChangingItsDataRevision() {
         World world = new World();
         try (ChunkManager manager =

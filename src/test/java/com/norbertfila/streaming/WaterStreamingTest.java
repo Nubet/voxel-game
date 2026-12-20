@@ -275,7 +275,24 @@ class WaterStreamingTest {
             for (var result : manager.processResults().meshes()) {
                 assertTrue(manager.isCurrentMesh(result));
                 assertTrue(manager.markUploaded(result));
-                uploaded.put(result.position(), result);
+                if (result.mesh().parts() == ChunkMesh.ALL) {
+                    uploaded.put(result.position(), result);
+                } else {
+                    var previous = uploaded.get(result.position()).mesh();
+                    var replacement = result.mesh();
+                    var combined = new ChunkMesh(
+                            replacement.solid() == null ? previous.solid() : replacement.solid(),
+                            replacement.water() == null ? previous.water() : replacement.water());
+                    uploaded.put(
+                            result.position(),
+                            new ChunkManager.MeshResult(
+                                    result.position(),
+                                    combined,
+                                    result.dataRevision(),
+                                    result.meshDependencyRevision(),
+                                    result.meshRevision(),
+                                    result.token()));
+                }
             }
             boolean complete = true;
             for (ChunkPos position : demand.requested()) {
@@ -293,6 +310,9 @@ class WaterStreamingTest {
                 assertArrayEquals(
                         expected.solid().records(), result.mesh().solid().records());
                 assertEquals(expected.solid().ranges(), result.mesh().solid().ranges());
+                assertArrayEquals(
+                        expected.water().records(), result.mesh().water().records());
+                assertEquals(expected.water().ranges(), result.mesh().water().ranges());
             }
             if (complete) return;
             Thread.sleep(1);

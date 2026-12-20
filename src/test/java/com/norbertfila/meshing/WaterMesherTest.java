@@ -8,6 +8,23 @@ import org.junit.jupiter.api.Test;
 
 class WaterMesherTest {
     @Test
+    void streamingOnlyInvalidatesLayersThatSampleTheChangedNeighbor() {
+        var mesher = new WaterMesher();
+        var stone = Chunk.uniform(BlockId.STONE);
+        assertEquals(0, mesher.affectedParts(stone, BlockId.STONE, false));
+        assertEquals(0, mesher.affectedParts(stone, BlockId.AIR, true));
+        assertEquals(0, mesher.affectedParts(new Chunk(), BlockId.STONE, true));
+        assertEquals(ChunkMesh.ALL, mesher.affectedParts(stone, -1, true));
+        for (byte fluid : new byte[] {BlockId.WATER, BlockId.LAVA}) {
+            var mixed = Chunk.uniform(BlockId.STONE);
+            mixed.set(15, 15, 15, fluid);
+            assertEquals(ChunkMesh.WATER, mesher.affectedParts(mixed, BlockId.AIR, true));
+            assertEquals(ChunkMesh.WATER, mesher.affectedParts(mixed, -1, false));
+            assertEquals(ChunkMesh.ALL, mesher.affectedParts(mixed, -1, true));
+        }
+    }
+
+    @Test
     void submergedSectionsStayHiddenUntilTheWaterOrLavaSurfaceIsExposed() {
         var mesher = new WaterMesher();
         for (byte fluid : new byte[] {BlockId.WATER, BlockId.LAVA}) {
