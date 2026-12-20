@@ -7,7 +7,7 @@ import com.norbertfila.combat.Health;
 import com.norbertfila.commands.CommandSource;
 import com.norbertfila.commands.GameCommands;
 import com.norbertfila.commands.LocationSearch;
-import com.norbertfila.diagnostics.DiagnosticsLog;
+import com.norbertfila.diagnostics.RuntimeContext;
 import com.norbertfila.diagnostics.SimulationMetrics;
 import com.norbertfila.fluid.FluidScheduler;
 import com.norbertfila.fluid.FluidSimulator;
@@ -160,13 +160,14 @@ public final class WorldRuntime implements AutoCloseable {
         this.io = io;
         this.workers = Objects.requireNonNull(workers);
         this.ownsIo = ownsIo;
-        saves = new SaveScheduler(io, savePath);
+        saves = new SaveScheduler(io, savePath, sessionId);
         ViewDemand sessionDemand =
                 new ViewDemand(demand.horizontalRadius(), demand.minChunkY(), demand.maxChunkY(), demand.shape());
         initialControls = new Controls(PlayerInput.NONE, -90, -25, true, false, sessionDemand.horizontalRadius());
         controls.set(initialControls);
         startup = initial;
-        thread = new Thread(() -> run(generator, mesher, sessionDemand), "voxel-world");
+        thread = new Thread(
+                () -> RuntimeContext.inSession(sessionId, () -> run(generator, mesher, sessionDemand)), "voxel-world");
         thread.start();
     }
 
@@ -203,7 +204,6 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     private void run(TerrainSource generator, LayeredMesher mesher, ViewDemand demand) {
-        DiagnosticsLog.context("session=" + sessionId);
         try {
             var saved = startup.get();
             startup = null;

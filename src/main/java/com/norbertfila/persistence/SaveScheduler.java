@@ -1,5 +1,6 @@
 package com.norbertfila.persistence;
 
+import com.norbertfila.diagnostics.RuntimeContext;
 import com.norbertfila.persistence.world.WorldIo;
 import com.norbertfila.persistence.world.WorldSnapshot;
 import java.nio.file.Path;
@@ -13,12 +14,14 @@ public final class SaveScheduler {
     private static final Logger LOG = Logger.getLogger(SaveScheduler.class.getName());
     private final WorldIo io;
     private final Path target;
+    private final long sessionId;
     private WorldSnapshot pending, active;
     private CompletableFuture<Void> work;
     private Throwable failure;
     private long savedRevision = -1, started, workerNanos;
 
-    public SaveScheduler(WorldIo io, Path target) {
+    public SaveScheduler(WorldIo io, Path target, long sessionId) {
+        this.sessionId = sessionId;
         this.io = Objects.requireNonNull(io);
         this.target = Objects.requireNonNull(target);
     }
@@ -41,7 +44,9 @@ public final class SaveScheduler {
             } catch (CompletionException failed) {
                 failure = failed.getCause();
                 if (pending == null || pending.sequence() < active.sequence()) pending = active;
-                LOG.log(Level.WARNING, "World save failed; snapshot retained at " + target, failure);
+                RuntimeContext.inSession(
+                        sessionId,
+                        () -> LOG.log(Level.WARNING, "World save failed; snapshot retained at " + target, failure));
             }
             workerNanos = System.nanoTime() - started;
             active = null;
