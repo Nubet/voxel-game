@@ -618,6 +618,11 @@ public final class GameBenchmark {
             retainedHeapMb = retainedHeapMb();
             frameMeanMs = profiler.meanMillis();
             frameMaxMs = profiler.maxMillis();
+            if (RuntimeTelemetry.enabled())
+                LOG.log(
+                        Level.FINE,
+                        "benchmark.slowestFrame",
+                        profiler.slowestFrame().put("scene", scene.name()));
             reservoirReplacements = profiler.droppedFrames();
             travelledBlocks = Math.hypot(
                     state.playerState().position().x() - startX,

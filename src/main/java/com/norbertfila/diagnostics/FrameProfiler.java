@@ -1,6 +1,7 @@
 package com.norbertfila.diagnostics;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.SplittableRandom;
 
 /**
@@ -41,6 +42,9 @@ public final class FrameProfiler {
     private int over6944, over16, over33;
     private long totalNanos, maxNanos;
     private final long[] current = new long[SEGMENTS];
+    private final long[] slowest = new long[SEGMENTS];
+    private long slowestNumber, slowestElapsed, slowestLimit, slowestReport;
+    private long pendingReport;
     private int frames;
     private long droppedFrames;
     private long markedAt;
@@ -81,6 +85,8 @@ public final class FrameProfiler {
         frames = 0;
         droppedFrames = 0;
         totalFrames = totalNanos = maxNanos = 0;
+        slowestNumber = slowestElapsed = slowestLimit = slowestReport = pendingReport = 0;
+        Arrays.fill(slowest, 0);
         over6944 = over16 = over33 = 0;
         random = new SplittableRandom(0);
         overheadNanos = 0;
@@ -102,12 +108,27 @@ public final class FrameProfiler {
         markedAt = now;
     }
 
-    public void endFrame(long frameDurationNanos) {
+    /** Reports are written between presentations, before the next beginFrame. */
+    public void recordReport(long nanos) {
+        if (recording) pendingReport = nanos;
+    }
+
+    /** The interval from the final SWAP mark to frameEnded belongs to the frame limiter. */
+    public void endFrame(long frameStarted, long frameEnded) {
         if (!recording) return;
         long started = System.nanoTime();
+        long frameDurationNanos = frameEnded - frameStarted;
         totalFrames++;
         totalNanos += frameDurationNanos;
-        maxNanos = Math.max(maxNanos, frameDurationNanos);
+        if (totalFrames == 1 || frameDurationNanos > maxNanos) {
+            maxNanos = frameDurationNanos;
+            slowestNumber = totalFrames;
+            slowestElapsed = totalNanos;
+            slowestLimit = frameEnded - markedAt;
+            slowestReport = pendingReport;
+            System.arraycopy(current, 0, slowest, 0, SEGMENTS);
+        }
+        pendingReport = 0;
         if (frameDurationNanos > 6_944_444) over6944++;
         if (frameDurationNanos > 16_666_667) over16++;
         if (frameDurationNanos > 33_333_333) over33++;
@@ -148,6 +169,23 @@ public final class FrameProfiler {
 
     public double maxMillis() {
         return maxNanos / 1e6;
+    }
+
+    /** Timings from the same frame, even when it has fallen out of the sampling reservoir. */
+    public JsonLine slowestFrame() {
+        var result = new JsonLine()
+                .put("number", slowestNumber)
+                .put("elapsedNs", slowestElapsed)
+                .put("frameNs", maxNanos)
+                .put("limitNs", slowestLimit)
+                .put("reportNs", slowestReport);
+        long remaining = maxNanos - slowestLimit - slowestReport;
+        for (Segment segment : Segment.values()) {
+            long nanos = slowest[segment.ordinal()];
+            result.put(segment.name().toLowerCase(Locale.ROOT) + "Ns", nanos);
+            remaining -= nanos;
+        }
+        return result.put("unmarkedNs", remaining);
     }
 
     public long overheadNanos() {

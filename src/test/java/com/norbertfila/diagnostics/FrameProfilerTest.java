@@ -53,12 +53,43 @@ class FrameProfilerTest {
         spin(2_000_000);
         profiler.mark(FrameProfiler.Segment.RENDER);
         profiler.mark(FrameProfiler.Segment.SWAP);
-        profiler.endFrame(3_000_000);
+        long end = System.nanoTime();
+        profiler.endFrame(end - 3_000_000, end);
 
         assertTrue(profiler.segmentDistribution(FrameProfiler.Segment.RENDER).maxMillis() >= 2.0);
         assertTrue(profiler.segmentDistribution(FrameProfiler.Segment.SWAP).maxMillis() < 2.0);
         assertEquals(
                 0.0, profiler.segmentDistribution(FrameProfiler.Segment.INPUT).maxMillis());
+    }
+
+    @Test
+    void retainsTimingOfTheSlowestFrameBeyondCapacityAndResetsBetweenScenes() {
+        var profiler = new FrameProfiler(1, false);
+        profiler.recording(true);
+        frame(profiler, 1_000_000);
+        long start = System.nanoTime() - 10_000_000;
+        profiler.recordReport(1_234_567);
+        profiler.beginFrame();
+        spin(100_000);
+        profiler.mark(FrameProfiler.Segment.UPLOAD);
+        profiler.mark(FrameProfiler.Segment.SWAP);
+        long end = System.nanoTime() + 3_000_000;
+        profiler.endFrame(start, end);
+        for (int i = 0; i < 1000; i++) frame(profiler, 1_000_000);
+        var peak = profiler.slowestFrame().toString();
+        assertTrue(peak.contains("\"reportNs\":1234567,"));
+        assertTrue(peak.contains("\"number\":2,"));
+        assertTrue(peak.contains("\"elapsedNs\":" + (1_000_000 + end - start) + ","));
+        assertTrue(peak.contains("\"frameNs\":" + (end - start) + ","));
+        assertTrue(peak.contains("\"inputNs\":0,"));
+        assertFalse(peak.contains("\"uploadNs\":0,"));
+        assertFalse(peak.contains("\"limitNs\":0,"));
+        frame(profiler, end - start + 1);
+        assertTrue(profiler.slowestFrame().toString().contains("\"reportNs\":0,"));
+        profiler.reset();
+        assertEquals(
+                new FrameProfiler(1, false).slowestFrame().toString(),
+                profiler.slowestFrame().toString());
     }
 
     @Test
@@ -97,7 +128,8 @@ class FrameProfilerTest {
     private static void frame(FrameProfiler profiler, long nanos) {
         profiler.beginFrame();
         profiler.mark(FrameProfiler.Segment.INPUT);
-        profiler.endFrame(nanos);
+        long end = System.nanoTime();
+        profiler.endFrame(end - nanos, end);
     }
 
     private static void spin(long nanos) {

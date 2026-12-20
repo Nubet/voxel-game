@@ -6,6 +6,10 @@ import com.norbertfila.persistence.SaveScheduler;
 final class RuntimeTelemetry {
     private RuntimeTelemetry() {}
 
+    static boolean enabled() {
+        return Boolean.parseBoolean(System.getProperty("voxel.telemetry", "true"));
+    }
+
     static JsonLine append(JsonLine record, WorldRuntime.Frame frame) {
         return append(record, frame, frame.metrics().save());
     }
