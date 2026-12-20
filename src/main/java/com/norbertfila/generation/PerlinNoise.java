@@ -2,6 +2,9 @@ package com.norbertfila.generation;
 
 public final class PerlinNoise implements Noise2D {
     private static final double AXIS_GRADIENT = Math.sqrt(2);
+    // Each hash selects one vector. Negative axis vectors keep a negative zero at lattice corners.
+    private static final double[] GRADIENT_X = {1, 1, -1, -1, AXIS_GRADIENT, -AXIS_GRADIENT, 0, -0.0};
+    private static final double[] GRADIENT_Z = {1, -1, 1, -1, 0, -0.0, AXIS_GRADIENT, -AXIS_GRADIENT};
     private final long seed;
 
     public PerlinNoise(long seed) {
@@ -29,16 +32,8 @@ public final class PerlinNoise implements Noise2D {
         hash = (hash ^ (hash >>> 30)) * 0xBF58476D1CE4E5B9L;
         hash = (hash ^ (hash >>> 27)) * 0x94D049BB133111EBL;
         hash ^= hash >>> 31;
-        return switch ((int) hash & 7) {
-            case 0 -> dx + dz;
-            case 1 -> dx - dz;
-            case 2 -> -dx + dz;
-            case 3 -> -dx - dz;
-            case 4 -> AXIS_GRADIENT * dx;
-            case 5 -> -AXIS_GRADIENT * dx;
-            case 6 -> AXIS_GRADIENT * dz;
-            default -> -AXIS_GRADIENT * dz;
-        };
+        int direction = (int) hash & 7;
+        return GRADIENT_X[direction] * dx + GRADIENT_Z[direction] * dz;
     }
 
     private static double fade(double t) {
