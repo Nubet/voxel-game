@@ -156,6 +156,8 @@ public final class FrameMetrics {
                 .put("frames", frameCount)
                 .put("frameSamples", frameSamples)
                 .put("fps", report.averageFps())
+                .put("frameMeanMs", overlaySnapshot.frameMillis())
+                .put("sections", chunks)
                 .put("tps", overlaySnapshot.tps())
                 .put("frameP50Ms", report.p50FrameMillis())
                 .put("frameP95Ms", report.p95FrameMillis())
@@ -190,10 +192,6 @@ public final class FrameMetrics {
                     uploadBytes,
                     uploadNanos / 1_000_000.0,
                     uploadQueueDepth);
-        } else {
-            System.out.printf(
-                    "FPS: %.0f | frame: %.2f ms | sections: %d%n",
-                    report.averageFps(), averageFrameTimeMillis(), chunks);
         }
         frameCount = 0;
         frameSeconds = 0.0;
