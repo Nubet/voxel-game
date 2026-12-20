@@ -1,5 +1,6 @@
 package com.norbertfila.world;
 
+import java.util.Arrays;
 import java.util.Objects;
 
 public sealed interface ChunkData permits ChunkData.Empty, ChunkData.Uniform, ChunkData.Dense {
@@ -34,17 +35,20 @@ public sealed interface ChunkData permits ChunkData.Empty, ChunkData.Uniform, Ch
     }
 
     static ChunkData fromBlocks(byte[] source) {
-        Objects.requireNonNull(source);
-        checkLength(source.length);
-        byte first = source[0];
-        boolean uniform = true;
-        for (byte value : source) {
-            if (!BlockId.isValid(value))
-                throw new IllegalArgumentException("Unknown block id: " + BlockId.toUnsignedInt(value));
-            uniform &= value == first;
+        return fromBlocks(source, 0, source.length);
+    }
+
+    static ChunkData fromBlocks(byte[] source, int offset, int length) {
+        checkLength(length);
+        Objects.checkFromIndexSize(offset, length, source.length);
+        int end = offset + length;
+        // Adjacent ranges match exactly when the whole layer has one value.
+        if (Arrays.mismatch(source, offset, end - 1, source, offset + 1, end) < 0) {
+            byte first = source[offset];
+            return first == BlockId.AIR ? new Empty(length) : new Uniform(first, length);
         }
-        if (uniform) return first == BlockId.AIR ? new Empty(source.length) : new Uniform(first, source.length);
-        return new Dense(source);
+        for (int i = offset; i < end; i++) checkValue(source[i]);
+        return new Dense(Arrays.copyOfRange(source, offset, end));
     }
 
     final class Empty implements ChunkData {
@@ -74,7 +78,7 @@ public sealed interface ChunkData permits ChunkData.Empty, ChunkData.Uniform, Ch
 
         @Override
         public void copyInto(byte[] target, int offset) {
-            java.util.Arrays.fill(target, offset, offset + length, BlockId.AIR);
+            Arrays.fill(target, offset, offset + length, BlockId.AIR);
         }
 
         @Override
@@ -120,13 +124,13 @@ public sealed interface ChunkData permits ChunkData.Empty, ChunkData.Uniform, Ch
         @Override
         public byte[] toBlocks() {
             byte[] blocks = new byte[length];
-            java.util.Arrays.fill(blocks, value);
+            Arrays.fill(blocks, value);
             return blocks;
         }
 
         @Override
         public void copyInto(byte[] target, int offset) {
-            java.util.Arrays.fill(target, offset, offset + length, value);
+            Arrays.fill(target, offset, offset + length, value);
         }
 
         @Override
@@ -143,13 +147,13 @@ public sealed interface ChunkData permits ChunkData.Empty, ChunkData.Uniform, Ch
     final class Dense implements ChunkData {
         private final byte[] blocks;
 
-        Dense(byte[] blocks) {
-            this.blocks = blocks.clone();
+        private Dense(byte[] blocks) {
+            this.blocks = blocks;
         }
 
         static Dense withValue(int index, byte value, byte fill, int length) {
             byte[] blocks = new byte[length];
-            java.util.Arrays.fill(blocks, fill);
+            Arrays.fill(blocks, fill);
             blocks[index] = value;
             return new Dense(blocks);
         }
