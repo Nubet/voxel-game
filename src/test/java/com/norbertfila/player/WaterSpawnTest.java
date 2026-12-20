@@ -49,24 +49,28 @@ class WaterSpawnTest {
     @Test
     void rejectsActualCanopyVoxelsEvenWhenHeightSamplesAreDry() {
         TerrainSource terrain = flat(8, 8);
-        TerrainSource canopy = replacingOriginBlock(terrain, 9, BlockId.LEAVES);
+        TerrainSource canopy = withOriginBlocks(terrain, 9, BlockId.LEAVES);
         var spawn = new SpawnResolver(canopy).resolve(0, 0);
-        assertNotEquals(.5, spawn.x());
+        assertFalse(spawn.x() == .5 && spawn.z() == .5);
         assertEquals(BlockId.AIR, block(canopy, (int) Math.floor(spawn.x()), 9, (int) Math.floor(spawn.z())));
     }
 
     @Test
     void spawnsOnThinSnowAcrossSectionBoundariesButRejectsMissingGround() {
         var terrain = flat(15, 8);
-        var snow = replacingOriginBlock(terrain, 16, BlockId.SNOW_LAYER);
+        var snow = withOriginBlocks(terrain, 15, BlockId.GRASS, BlockId.SNOW_LAYER, BlockId.AIR);
         double snowHeight =
                 BlockRegistry.DEFAULT.definition(BlockId.SNOW_LAYER).model().maxY();
         assertEquals(new PlayerState.Position(.5, 16 + snowHeight, .5), new SpawnResolver(snow).resolve(0, 0));
-        var missingFloor = replacingOriginBlock(terrain, 15, BlockId.AIR);
-        assertNotEquals(new PlayerState.Position(.5, 16, .5), new SpawnResolver(missingFloor).resolve(0, 0));
+        var blocked = withOriginBlocks(snow, 17, BlockId.LEAVES);
+        var obstructedSpawn = new SpawnResolver(blocked).resolve(0, 0);
+        assertFalse(obstructedSpawn.x() == .5 && obstructedSpawn.z() == .5);
+        var missingFloor = withOriginBlocks(snow, 15, BlockId.AIR);
+        var unsupportedSpawn = new SpawnResolver(missingFloor).resolve(0, 0);
+        assertFalse(unsupportedSpawn.x() == .5 && unsupportedSpawn.z() == .5);
     }
 
-    private static TerrainSource replacingOriginBlock(TerrainSource terrain, int y, byte replacement) {
+    private static TerrainSource withOriginBlocks(TerrainSource terrain, int firstY, byte... replacements) {
         return new TerrainSource() {
             public long seed() {
                 return terrain.seed();
@@ -86,8 +90,11 @@ class WaterSpawnTest {
 
             public com.norbertfila.generation.ChunkData generate(ChunkPos position) {
                 byte[] blocks = terrain.generate(position).blocks();
-                if (position.equals(new ChunkPos(0, Math.floorDiv(y, Chunk.SIZE), 0)))
-                    blocks[Math.floorMod(y, Chunk.SIZE) * Chunk.SIZE * Chunk.SIZE] = replacement;
+                for (int i = 0; i < replacements.length; i++) {
+                    int y = firstY + i;
+                    if (position.equals(new ChunkPos(0, Math.floorDiv(y, Chunk.SIZE), 0)))
+                        blocks[Math.floorMod(y, Chunk.SIZE) * Chunk.SIZE * Chunk.SIZE] = replacements[i];
+                }
                 return new com.norbertfila.generation.ChunkData(position, blocks);
             }
         };
