@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Mutable state confined to its creating thread; workers consume snapshots instead. */
@@ -46,13 +47,24 @@ public final class World {
         this.changes = Objects.requireNonNull(changes);
     }
 
+    /** A streaming listener queues affected mesh layers and returns whether to invalidate in-flight results. */
+    @FunctionalInterface
+    public interface NeighborChange {
+        boolean onChange(ChunkPos position, Chunk resident, int neighborBlock, boolean sharesFace);
+    }
+
     public void putChunk(ChunkPos position, Chunk chunk) {
+        putChunk(position, chunk, null);
+    }
+
+    public void putChunk(ChunkPos position, Chunk chunk, NeighborChange listener) {
         assertOwner();
         changes.applyTo(position, chunk);
         snapshotHolders.remove(position);
-        storage.put(position, chunk);
+        Chunk previous = storage.put(position, chunk);
         requestedChunks.remove(position);
-        invalidateNeighbors(position);
+        // Replacing an existing section can remove a formerly occluding face, even when the new one is air.
+        invalidateNeighbors(position, previous == null ? chunk.uniformBlock() : -1, listener);
     }
 
     public Chunk getChunk(ChunkPos position) {
@@ -66,23 +78,33 @@ public final class World {
     }
 
     public Chunk removeChunk(ChunkPos position) {
+        return removeChunk(position, null);
+    }
+
+    public Chunk removeChunk(ChunkPos position, NeighborChange listener) {
         assertOwner();
         requestedChunks.remove(Objects.requireNonNull(position));
         snapshotHolders.remove(position);
         Chunk removed = storage.remove(position);
-        if (removed != null) invalidateNeighbors(position);
+        if (removed != null) invalidateNeighbors(position, removed.uniformBlock(), listener);
         return removed;
     }
 
-    private void invalidateNeighbors(ChunkPos position) {
-        for (ChunkPos neighborPosition : meshNeighbors(position)) {
-            Chunk neighbor = storage.get(neighborPosition);
-            if (neighbor != null) neighbor.invalidateMesh();
-        }
+    private void invalidateNeighbors(ChunkPos position, int neighborBlock, NeighborChange listener) {
+        visitNeighbors(position, (p, face) -> {
+            Chunk resident = storage.get(p);
+            if (resident != null && (listener == null || listener.onChange(p, resident, neighborBlock, face)))
+                resident.invalidateMesh();
+        });
     }
 
     public static List<ChunkPos> meshNeighbors(ChunkPos position) {
-        var neighbors = new java.util.ArrayList<ChunkPos>();
+        var neighbors = new java.util.ArrayList<ChunkPos>(26);
+        visitNeighbors(position, (p, face) -> neighbors.add(p));
+        return List.copyOf(neighbors);
+    }
+
+    private static void visitNeighbors(ChunkPos position, BiConsumer<ChunkPos, Boolean> visitor) {
         for (int dx = -1; dx <= 1; dx++)
             for (int dy = -1; dy <= 1; dy++)
                 for (int dz = -1; dz <= 1; dz++) {
@@ -94,9 +116,9 @@ public final class World {
                             || y > Integer.MAX_VALUE
                             || z < Integer.MIN_VALUE
                             || z > Integer.MAX_VALUE) continue;
-                    neighbors.add(new ChunkPos((int) x, (int) y, (int) z));
+                    boolean face = Math.abs(dx) + Math.abs(dy) + Math.abs(dz) == 1;
+                    visitor.accept(new ChunkPos((int) x, (int) y, (int) z), face);
                 }
-        return List.copyOf(neighbors);
     }
 
     public int residentCount() {

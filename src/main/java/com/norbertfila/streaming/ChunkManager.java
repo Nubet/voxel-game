@@ -78,6 +78,7 @@ public final class ChunkManager implements AutoCloseable {
     private Coverage coverage = Coverage.EMPTY;
     private final AtomicLong generationTokens = new AtomicLong();
     private final AtomicLong meshTokenSequence = new AtomicLong();
+    private final World.NeighborChange neighborChange = this::neighborChanged;
     private Consumer<ChunkPos> chunkLifecycleListener = ignored -> {};
     private long acceptedRemeshes;
     private long generatedResults, meshResults, discardedResults, skippedMeshInputs, waterOnlyMeshes, failedJobs;
@@ -290,13 +291,8 @@ public final class ChunkManager implements AutoCloseable {
             pendingEdits.remove(position);
             generationBacklog.remove(position);
             residency.remove(position);
-            if (world.removeChunk(position) != null) chunkLifecycleListener.accept(position);
+            if (world.removeChunk(position, neighborChange) != null) chunkLifecycleListener.accept(position);
             evicted.add(position);
-        }
-        for (ChunkPos position : evicted) {
-            for (ChunkPos neighbor : neighbors(position)) {
-                if (world.hasChunk(neighbor)) requestRemesh(neighbor);
-            }
         }
         return List.copyOf(evicted);
     }
@@ -350,15 +346,12 @@ public final class ChunkManager implements AutoCloseable {
             }
             ChunkData data = outcome.result();
             Chunk chunk = data.toChunk();
-            world.putChunk(outcome.position(), chunk);
+            world.putChunk(outcome.position(), chunk, neighborChange);
             residency.put(outcome.position(), entry.generationToken());
             chunkLifecycleListener.accept(outcome.position());
             entry.generated(chunk.revision());
             generationLatency.record(System.nanoTime() - entry.requestedAt());
-            requestRemesh(outcome.position());
-            for (ChunkPos neighbor : neighbors(outcome.position())) {
-                if (world.hasChunk(neighbor)) requestRemesh(neighbor);
-            }
+            pendingRemesh.put(outcome.position(), ChunkMesh.ALL);
             generated++;
         }
 
@@ -701,9 +694,11 @@ public final class ChunkManager implements AutoCloseable {
                 : ChunkPriority.visual(position, center);
     }
 
-    private void requestRemesh(ChunkPos position) {
-        if (entries.containsKey(position) && world.hasChunk(position))
-            pendingRemesh.merge(position, ChunkMesh.ALL, (left, right) -> left | right);
+    private boolean neighborChanged(ChunkPos position, Chunk resident, int neighborBlock, boolean sharesFace) {
+        int parts = mesher.affectedParts(resident, neighborBlock, sharesFace);
+        if (parts == 0) return false;
+        if (entries.containsKey(position)) pendingRemesh.merge(position, parts, (left, right) -> left | right);
+        return true;
     }
 
     /** Re-queues the parts of a task whose result was discarded, so they are not lost. */
@@ -740,10 +735,6 @@ public final class ChunkManager implements AutoCloseable {
             return;
         }
         if (entry.state() == ChunkState.GENERATED || entry.state() == ChunkState.RESIDENT_GPU) scheduleMesh(position);
-    }
-
-    private List<ChunkPos> neighbors(ChunkPos position) {
-        return World.meshNeighbors(position);
     }
 
     private boolean withinHysteresis(ChunkPos position, ChunkPos center) {

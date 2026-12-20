@@ -12,6 +12,14 @@ public final class WaterMesher implements LayeredMesher {
     private static final ThreadLocal<FluidMeshBuilder> FLUIDS = ThreadLocal.withInitial(FluidMeshBuilder::new);
 
     @Override
+    public int affectedParts(Chunk resident, int neighborBlock, boolean sharesFace) {
+        // Solid faces see a missing neighbor as air. Fluid corners distinguish missing samples from air and
+        // read diagonals, including the layer above the surface.
+        if (!sharesFace || neighborBlock == BlockId.AIR) return resident.containsWater() ? ChunkMesh.WATER : 0;
+        return resident.uniformBlock() == BlockId.AIR ? 0 : ChunkMesh.ALL;
+    }
+
+    @Override
     public ChunkMesh mesh(ChunkSnapshot snapshot, BlockNeighborhood neighborhood, int cx, int cy, int cz, int parts) {
         ChunkMesh.checkParts(parts);
         // A requested empty part clears old geometry. Null would leave it on the GPU.
