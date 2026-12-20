@@ -44,9 +44,7 @@ class GameSessionTest {
             });
             assertEquals(GameSession.State.LOADING, session.state());
             assertEquals(0, session.runtime().frame().tick());
-            var stale = session.runtime().pollMesh();
-            assertNotNull(stale);
-            assertTrue(session.isCurrent(stale));
+            var stale = currentMesh(session);
             long firstSessionId = stale.sessionId();
             assertTrue(session.activate());
             session.runtime().controls(new WorldRuntime.Controls(PlayerInput.NONE, 137.5, -31.25, true, false, 2));
@@ -290,6 +288,22 @@ class GameSessionTest {
                 new WorldMetadata(new WorldIdentity(new UUID(0, id), seed, "default", 1), "World " + id, Instant.EPOCH);
         catalog.create(metadata);
         return metadata;
+    }
+
+    private static WorldRuntime.SessionMesh currentMesh(GameSession session) throws Exception {
+        var current = new AtomicReference<WorldRuntime.SessionMesh>();
+        await(() -> {
+            var mesh = session.runtime().pollMesh();
+            if (mesh == null) return false;
+            if (!session.isCurrent(mesh)) {
+                // A neighbor may invalidate a provisional mesh before the player pose is ready.
+                session.runtime().acknowledge(mesh, false);
+                return false;
+            }
+            current.set(mesh);
+            return true;
+        });
+        return current.get();
     }
 
     private static void ready(GameSession session) throws Exception {
