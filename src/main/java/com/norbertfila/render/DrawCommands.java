@@ -19,8 +19,10 @@ final class DrawCommands {
     private int runs;
     private int[] previousCommands = new int[0], previousChunks = new int[0];
     private int previousDraws = -1;
+    private boolean modified = true;
 
     void clear() {
+        modified = true;
         draws = 0;
         runs = 0;
     }
@@ -28,6 +30,7 @@ final class DrawCommands {
     /** Appends a draw of {@code vertexCount} vertices starting at {@code firstVertex} of {@code buffer}. */
     void add(int pass, int buffer, int firstVertex, int vertexCount, ChunkPos chunk) {
         if (vertexCount <= 0 || firstVertex < 0) throw new IllegalArgumentException("Invalid draw range");
+        modified = true;
         if (runs == 0 || runPass[runs - 1] != pass || runBuffer[runs - 1] != buffer) startRun(pass, buffer);
         commands = grow(commands, (draws + 1) * COMMAND_INTS);
         chunks = grow(chunks, (draws + 1) * CHUNK_INTS);
@@ -65,6 +68,8 @@ final class DrawCommands {
      * while the visible set and the mesh ranges stay the same.
      */
     boolean changedSinceLastUpload() {
+        if (!modified) return false;
+        modified = false;
         boolean same = draws == previousDraws
                 && Arrays.equals(commands, 0, draws * COMMAND_INTS, previousCommands, 0, draws * COMMAND_INTS)
                 && Arrays.equals(chunks, 0, draws * CHUNK_INTS, previousChunks, 0, draws * CHUNK_INTS);
