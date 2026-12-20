@@ -4,9 +4,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 class FrameMetricsTest {
+    @Test
+    @ResourceLock(Resources.SYSTEM_OUT)
+    void normalReportsKeepTimingAndSectionCountsOffTheConsole() {
+        var original = System.out;
+        var console = new ByteArrayOutputStream();
+        try (var capture = new PrintStream(console)) {
+            System.setOut(capture);
+            var metrics = new FrameMetrics(0, 0, 0, false, 0);
+            metrics.recordResidentChunks(512);
+            metrics.recordFrame(.01);
+            var report = metrics.reportIfDue(1, 1280, 720, "gpu").toString();
+            assertTrue(report.contains("\"fps\":100.0"));
+            assertTrue(report.contains("\"frameMeanMs\":10.0"));
+            assertTrue(report.contains("\"sections\":512"));
+            assertEquals(0, console.size());
+
+            var debug = new FrameMetrics(0, 0, 0, true, 0);
+            debug.recordFrame(.01);
+            debug.reportIfDue(1);
+            assertTrue(console.toString().contains("[debug] FPS"));
+        } finally {
+            System.setOut(original);
+        }
+    }
+
     @Test
     void reportsOneWindowAtATimeWithUncappedSlowFrameCounts() {
         var metrics = new FrameMetrics(0, 0, 0, false, 0, 2);
