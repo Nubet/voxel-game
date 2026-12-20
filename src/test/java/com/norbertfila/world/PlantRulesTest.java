@@ -12,6 +12,31 @@ class PlantRulesTest {
     Path temporary;
 
     @Test
+    void validatingRestoredPlantsCanRemoveSeveralCandidatesInTheSameSection() {
+        var world = new World();
+        var section = new ChunkPos(-1, 0, 0);
+        var grass = new BlockPos(-16, 1, 0);
+        var top = new BlockPos(-16, 2, 0);
+        var snow = new BlockPos(-1, 15, 15);
+        var stone = new BlockPos(-5, 6, 3);
+        world.changes().set(grass, BlockId.TALL_GRASS, 64);
+        world.changes().set(top, BlockId.TALL_GRASS_TOP, 64);
+        world.changes().set(snow, BlockId.SNOW_LAYER, 64);
+        world.changes().set(stone, BlockId.STONE, 64);
+        var generated = new Chunk();
+        generated.set(11, 6, 3, BlockId.FERN);
+        world.putChunk(section, generated);
+
+        var edits = new WorldEdit(world, 64);
+        assertTrue(edits.validatePlants(section).contains(section));
+        for (var position : new BlockPos[] {grass, top, snow})
+            assertEquals(BlockId.AIR, world.getBlock(position).orElseThrow());
+        assertEquals(BlockId.STONE, world.getBlock(stone).orElseThrow());
+        assertEquals(-1, generated.nextPlant(0));
+        assertTrue(edits.validatePlants(section).isEmpty());
+    }
+
+    @Test
     void snowSurvivesOnLeavesUntilItsSupportIsRemovedAcrossASectionBoundary() {
         for (byte leaves : new byte[] {BlockId.LEAVES, BlockId.PINE_NEEDLES, BlockId.SWAMP_LEAVES}) {
             var world = new World();

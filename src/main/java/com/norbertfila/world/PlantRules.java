@@ -3,9 +3,19 @@ package com.norbertfila.world;
 public final class PlantRules {
     private static final int[][] ATTACHMENT_SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
+    private static final boolean[] PLANTS = new boolean[256];
+
+    static {
+        for (int id = 0; id < PLANTS.length; id++) PLANTS[id] = needsSupportCheck((byte) id);
+    }
+
     private PlantRules() {}
 
     public static boolean isPlant(byte id) {
+        return PLANTS[Byte.toUnsignedInt(id)];
+    }
+
+    private static boolean needsSupportCheck(byte id) {
         if (Byte.toUnsignedInt(id) >= Byte.toUnsignedInt(BlockId.VINE_EAST)
                 && Byte.toUnsignedInt(id) <= Byte.toUnsignedInt(BlockId.LARGE_FERN_TOP)) return true;
         return switch (id) {
@@ -97,8 +107,7 @@ public final class PlantRules {
         }
         if (position.y() == Integer.MIN_VALUE) return false;
         BlockPos below = new BlockPos(position.x(), position.y() - 1, position.z());
-        return world.hasChunk(Coordinates.worldToChunk(below))
-                && supports(plant, (byte) world.getBlock(below).orElseThrow(), nearWater(world, below));
+        return world.hasChunk(Coordinates.worldToChunk(below)) && supportedByGround(world, below, plant);
     }
 
     static boolean unsupported(World world, BlockPos position) {
@@ -121,7 +130,7 @@ public final class PlantRules {
         }
         if (position.y() == Integer.MIN_VALUE) return true;
         BlockPos below = new BlockPos(position.x(), position.y() - 1, position.z());
-        if (world.getBlock(position).orElse(BlockId.AIR) == BlockId.REED) {
+        if (plant == BlockId.REED) {
             for (int[] d : new int[][] {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
                 long x = (long) below.x() + d[0], z = (long) below.z() + d[1];
                 if (x >= Integer.MIN_VALUE
@@ -132,11 +141,7 @@ public final class PlantRules {
                                 .isEmpty()) return false;
             }
         }
-        return world.hasChunk(Coordinates.worldToChunk(below))
-                && !supports(
-                        (byte) world.getBlock(position).orElse(BlockId.AIR),
-                        (byte) world.getBlock(below).orElseThrow(),
-                        nearWater(world, below));
+        return world.hasChunk(Coordinates.worldToChunk(below)) && !supportedByGround(world, below, plant);
     }
 
     public static boolean attached(byte block) {
@@ -158,6 +163,11 @@ public final class PlantRules {
         if (!vine || p.y() == Integer.MAX_VALUE) return false;
         var above = world.getBlock(new BlockPos(p.x(), p.y() + 1, p.z()));
         return above.isEmpty() ? keepUnknown : above.getAsInt() == id;
+    }
+
+    private static boolean supportedByGround(World world, BlockPos below, byte plant) {
+        byte ground = (byte) world.getBlock(below).orElseThrow();
+        return supports(plant, ground, plant == BlockId.REED && nearWater(world, below));
     }
 
     private static boolean nearWater(World world, BlockPos ground) {
