@@ -1,12 +1,12 @@
 package com.norbertfila.render;
 
 import com.norbertfila.meshing.QuadMesh;
+import com.norbertfila.render.GpuMeshPool.Allocation;
 import com.norbertfila.streaming.RegionIndex;
 import com.norbertfila.world.Chunk;
 import com.norbertfila.world.ChunkPos;
 import com.norbertfila.world.RenderLayer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import org.joml.Matrix4f;
@@ -20,15 +20,17 @@ final class TerrainDraws {
     private final Frustum frustum = new Frustum();
     private final BackToFront translucentOrder = new BackToFront();
     private final List<ChunkPos> visibleChunks = new ArrayList<>();
-    private final List<ChunkPos> visibleSolids = new ArrayList<>();
-    private final List<ChunkPos> visibleTranslucent = new ArrayList<>();
+    private final List<List<Allocation>> solidBatches = new ArrayList<>();
+    private int batchCount;
+    private final List<Allocation> opaqueFluids = new ArrayList<>();
+    private final List<Allocation> visibleTranslucent = new ArrayList<>();
+    private final Comparator<Allocation> byDistance = Comparator.comparing(Allocation::position, translucentOrder);
     private final RegionIndex regionIndex;
     private final RegionCuller regionCuller = new RegionCuller();
     private final Matrix4f previousProjection = new Matrix4f();
     private double previousX, previousY, previousZ;
     private boolean valid;
     private final DrawCommands commands = new DrawCommands();
-    private int[] distinctBuffers = new int[8];
 
     TerrainDraws(int regionEdge, GpuMeshPool solidMeshes, GpuMeshPool waterMeshes) {
         this.solidMeshes = solidMeshes;
@@ -70,29 +72,35 @@ final class TerrainDraws {
         frustum.set(viewProjection);
         visibleChunks.clear();
         regionCuller.cull(frustum, regionIndex, cameraX, cameraY, cameraZ, visibleChunks);
-        visibleSolids.clear();
+        for (int i = 0; i < batchCount; i++) solidBatches.get(i).clear();
+        batchCount = 0;
+        opaqueFluids.clear();
         visibleTranslucent.clear();
         for (ChunkPos position : visibleChunks) {
-            GpuMesh solid = solidMeshes.get(position);
-            if (solid != null) visibleSolids.add(position);
-            if (waterMeshes.get(position) != null
-                    || solid != null && solid.ranges().translucent() > 0) visibleTranslucent.add(position);
+            var solid = solidMeshes.allocation(position);
+            var fluid = waterMeshes.allocation(position);
+            // Stable sorting preserves water before translucent solids at the same position.
+            if (fluid != null) {
+                if (fluid.mesh().ranges().opaque() > 0) opaqueFluids.add(fluid);
+                if (fluid.mesh().ranges().translucent() > 0) visibleTranslucent.add(fluid);
+            }
+            if (solid != null) {
+                groupSolid(solid);
+                if (solid.mesh().ranges().translucent() > 0) visibleTranslucent.add(solid);
+            }
         }
-        // Centers approximate back-to-front order for overlapping translucent geometry.
         translucentOrder.camera(cameraX, cameraY, cameraZ);
-        visibleTranslucent.sort(translucentOrder);
+        visibleTranslucent.sort(byDistance);
         long cullNanos = System.nanoTime() - cullStarted;
         commands.clear();
-        addGroupedByBuffer(RenderLayer.OPAQUE, solidMeshes, visibleSolids);
-        addGroupedByBuffer(RenderLayer.CUTOUT, solidMeshes, visibleSolids);
-        for (ChunkPos position : visibleChunks) {
-            GpuMesh fluid = waterMeshes.get(position);
-            if (fluid != null) add(OPAQUE_FLUID_PASS, RenderLayer.OPAQUE, fluid, position);
-        }
-        for (ChunkPos position : visibleTranslucent) {
-            GpuMesh water = waterMeshes.get(position), solid = solidMeshes.get(position);
-            if (water != null) add(RenderLayer.TRANSLUCENT, water, position);
-            if (solid != null) add(TRANSLUCENT_SOLID_PASS, RenderLayer.TRANSLUCENT, solid, position);
+        addSolids(RenderLayer.OPAQUE);
+        addSolids(RenderLayer.CUTOUT);
+        for (var fluid : opaqueFluids) add(OPAQUE_FLUID_PASS, RenderLayer.OPAQUE, fluid);
+        for (var entry : visibleTranslucent) {
+            int pass = entry.mesh().format() == QuadMesh.Format.WATER
+                    ? RenderLayer.TRANSLUCENT.ordinal()
+                    : TRANSLUCENT_SOLID_PASS;
+            add(pass, RenderLayer.TRANSLUCENT, entry);
         }
         previousX = cameraX;
         previousY = cameraY;
@@ -102,31 +110,29 @@ final class TerrainDraws {
         return cullNanos;
     }
 
-    /** Opaque and cutout order does not matter for blending, so draws are grouped to make one run per arena. */
-    private void addGroupedByBuffer(RenderLayer layer, GpuMeshPool pool, List<ChunkPos> positions) {
-        int distinct = 0;
-        for (ChunkPos position : positions) {
-            int buffer = pool.get(position).buffer();
-            int index = 0;
-            while (index < distinct && distinctBuffers[index] != buffer) index++;
-            if (index < distinct) continue;
-            if (distinct == distinctBuffers.length) distinctBuffers = Arrays.copyOf(distinctBuffers, distinct * 2);
-            distinctBuffers[distinct++] = buffer;
-        }
-        for (int index = 0; index < distinct; index++) {
-            int buffer = distinctBuffers[index];
-            for (ChunkPos position : positions) {
-                GpuMesh mesh = pool.get(position);
-                if (mesh.buffer() == buffer) add(layer, mesh, position);
+    /** Keep first-seen arena order and the front-to-back order within each arena. */
+    private void groupSolid(Allocation entry) {
+        int buffer = entry.mesh().buffer();
+        for (int i = 0; i < batchCount; i++) {
+            var batch = solidBatches.get(i);
+            if (batch.getFirst().mesh().buffer() == buffer) {
+                batch.add(entry);
+                return;
             }
         }
+        if (batchCount == solidBatches.size()) solidBatches.add(new ArrayList<>());
+        solidBatches.get(batchCount++).add(entry);
     }
 
-    private void add(RenderLayer layer, GpuMesh mesh, ChunkPos position) {
-        add(layer.ordinal(), layer, mesh, position);
+    private void addSolids(RenderLayer layer) {
+        for (int i = 0; i < batchCount; i++) {
+            var batch = solidBatches.get(i);
+            for (int j = 0; j < batch.size(); j++) add(layer.ordinal(), layer, batch.get(j));
+        }
     }
 
-    private void add(int pass, RenderLayer layer, GpuMesh mesh, ChunkPos position) {
+    private void add(int pass, RenderLayer layer, Allocation entry) {
+        GpuMesh mesh = entry.mesh();
         int quads = mesh.ranges().count(layer);
         if (quads == 0) return;
         commands.add(
@@ -134,7 +140,7 @@ final class TerrainDraws {
                 mesh.buffer(),
                 (mesh.firstRecord() + mesh.ranges().first(layer)) * QuadMesh.VERTICES_PER_QUAD,
                 quads * QuadMesh.VERTICES_PER_QUAD,
-                position);
+                entry.position());
     }
 
     static Comparator<ChunkPos> backToFront(double cameraX, double cameraY, double cameraZ) {

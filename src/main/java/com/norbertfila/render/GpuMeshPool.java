@@ -18,12 +18,16 @@ public final class GpuMeshPool implements AutoCloseable {
     public void put(ChunkPos position, GpuMesh mesh) {
         Objects.requireNonNull(position);
         Objects.requireNonNull(mesh);
-        long bytes = bytes(mesh);
+        long bytes = mesh.bytes();
         if (!budget.tryReserve(bytes)) {
             throw new IllegalStateException("GPU memory budget exceeded: " + bytes + " bytes requested");
         }
-        Allocation previous = active.put(position, new Allocation(mesh, bytes));
+        Allocation previous = active.put(position, new Allocation(position, mesh));
         if (previous != null) pendingDeletion.addLast(previous);
+    }
+
+    Allocation allocation(ChunkPos position) {
+        return active.get(position);
     }
 
     public GpuMesh get(ChunkPos position) {
@@ -88,11 +92,11 @@ public final class GpuMeshPool implements AutoCloseable {
         }
     }
 
-    private static long bytes(GpuMesh mesh) {
-        return mesh.bytes();
+    record Allocation(ChunkPos position, GpuMesh mesh) {
+        long bytes() {
+            return mesh.bytes();
+        }
     }
-
-    private record Allocation(GpuMesh mesh, long bytes) {}
 
     public record DeletionStats(int count, long bytes, int remaining) {}
 }
