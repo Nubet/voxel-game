@@ -441,7 +441,7 @@ public final class GameBenchmark {
                     settings.renderDistance(),
                     megabytes(oldGen),
                     megabytes(metrics.estimatedChunkBytes()),
-                    state.residents().size(),
+                    state.residency().size(),
                     metrics.far().resident(),
                     metrics.far().queued(),
                     streaming.generationOutstanding(),
@@ -562,7 +562,7 @@ public final class GameBenchmark {
             meshDrawSum += stats.draws();
             cullNanos += stats.cullNanos();
             uploadQueueMax = Math.max(uploadQueueMax, uploadQueue);
-            residentMax = Math.max(residentMax, state.residents().size());
+            residentMax = Math.max(residentMax, state.residency().size());
             if (state.tick() == lastSampledTick) return;
             if (lastSampledTick >= 0) missedTicks += Math.max(0, state.tick() - lastSampledTick - 1);
             lastSampledTick = state.tick();

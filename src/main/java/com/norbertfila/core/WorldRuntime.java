@@ -49,6 +49,7 @@ import com.norbertfila.projectile.ArrowSystem;
 import com.norbertfila.simulation.FixedSimulation;
 import com.norbertfila.simulation.WorldTime;
 import com.norbertfila.streaming.ChunkManager;
+import com.norbertfila.streaming.ChunkResidency;
 import com.norbertfila.streaming.ViewDemand;
 import com.norbertfila.streaming.WorkerCounts;
 import com.norbertfila.vegetation.PlantGrowthSystem;
@@ -1411,7 +1412,7 @@ public final class WorldRuntime implements AutoCloseable {
             WaterContact.Result waterContact,
             boolean flying,
             boolean paused,
-            ChunkManager.Residency residency,
+            ChunkResidency residency,
             FarTerrainStreamer.Residency far,
             ChunkManager.Coverage coverage,
             Map<Long, ChunkManager.MeshResult> validUploads,
@@ -1468,10 +1469,6 @@ public final class WorldRuntime implements AutoCloseable {
             Objects.requireNonNull(feetLight);
             Objects.requireNonNull(blockLight);
             arrows = List.copyOf(arrows);
-        }
-
-        public Map<ChunkPos, Long> residents() {
-            return residency.tokens();
         }
 
         public boolean isCurrent(ChunkManager.MeshResult mesh) {

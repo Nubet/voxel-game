@@ -17,7 +17,7 @@ final class RuntimeTelemetry {
                 .put("x", frame.eye().x())
                 .put("y", frame.eye().y())
                 .put("z", frame.eye().z())
-                .put("residents", frame.residents().size())
+                .put("residents", frame.residency().size())
                 .put("generated", s.generatedResults())
                 .put("generationNs", s.generationNanos())
                 .put("generationWaitNs", s.generationWaitNanos())
