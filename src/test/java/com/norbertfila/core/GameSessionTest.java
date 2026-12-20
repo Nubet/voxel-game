@@ -137,6 +137,47 @@ class GameSessionTest {
     }
 
     @Test
+    void benchmarkShutdownDrainsAnInterruptedLoadAndRestoresTheInterrupt() throws Exception {
+        var catalog = new WorldCatalog(directory, "default", 1);
+        var id = create(catalog, 1, 42).identity().id();
+        try (var io = new WorldIo()) {
+            var session = session(io);
+            session.open(catalog, id);
+            Thread.currentThread().interrupt();
+            try {
+                GameBenchmark.stopSession(session);
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
+            assertEquals(GameSession.State.MENU, session.state());
+            assertNull(session.runtime());
+            assertEquals(0, catalog.open(id).snapshot().sequence());
+        }
+    }
+
+    @Test
+    void benchmarkShutdownReportsTheSaveFailureAndReleasesWorkersWithoutInput() throws Exception {
+        var catalog = new WorldCatalog(directory, "default", 1);
+        var id = create(catalog, 1, 42).identity().id();
+        var denied = new AccessDeniedException("state.vxl");
+        try (var io = new WorldIo((path, snapshot) -> {
+            throw denied;
+        })) {
+            var session = session(io);
+            session.open(catalog, id);
+            ready(session);
+            assertTrue(session.activate());
+            var failure = assertThrows(IllegalStateException.class, () -> GameBenchmark.stopSession(session));
+            assertSame(denied, failure.getCause());
+            assertEquals(GameSession.State.MENU, session.state());
+            assertNull(session.runtime());
+            assertEquals(0, worldThreads());
+            assertEquals(0, catalog.open(id).snapshot().sequence());
+        }
+    }
+
+    @Test
     void cancellationDrainsIoAndNeverPublishesOrSavesTheCancelledSession() throws Exception {
         var catalog = new WorldCatalog(directory, "default", 1);
         var a = create(catalog, 1, 42);
