@@ -1030,8 +1030,7 @@ class WorldRuntimeTest {
         try (WorldRuntime runtime = start(terrain, save)) {
             var frame = await(runtime, f -> f.tick() >= 40);
             assertTrue(frame.pendingWater() > 0);
-            assertThrows(
-                    UnsupportedOperationException.class, () -> frame.residents().clear());
+            assertTrue(frame.residency().size() > 0);
             assertTrue(terrain.threads.stream().anyMatch(name -> name.startsWith("chunk-generation-")));
             assertFalse(terrain.threads.contains(Thread.currentThread().getName()));
             stopped = frame.tick();
@@ -1204,7 +1203,7 @@ class WorldRuntimeTest {
     void queuedJumpEdgesPreserveCreativeDoubleTap() throws Exception {
         try (WorldRuntime runtime = start(new Flat(), directory.resolve("input.vxl"))) {
             runtime.controls(controls(false, false));
-            await(runtime, f -> !f.residents().isEmpty());
+            await(runtime, f -> f.residency().size() > 0);
             assertTrue(runtime.offer(new WorldRuntime.NextMode()));
             await(runtime, f -> f.mode() == PlayerController.Mode.CREATIVE);
             assertTrue(runtime.offer(new WorldRuntime.Jump(10)));

@@ -659,36 +659,29 @@ class ChunkManagerTest {
         ChunkPos origin = new ChunkPos(0, 0, 0);
         try (ChunkManager manager =
                 new ChunkManager(world, new HillsGenerator(), new ViewDemand(0, 0, 0, ViewDemand.Shape.SQUARE))) {
-            assertEquals(ChunkManager.Residency.EMPTY, manager.residency());
+            assertEquals(ChunkResidency.EMPTY, manager.residency());
             manager.update(origin);
             manager.awaitGeneration(Duration.ofSeconds(5));
             var loaded = manager.residency();
-            assertEquals(0, loaded.evictionRevision());
-            assertEquals(Set.of(origin), loaded.tokens().keySet());
+            assertEquals(1, loaded.size());
             manager.update(origin);
             manager.processResults();
-            assertTrue(loaded == manager.residency(), "unchanged residency must not be rebuilt");
+            assertSame(loaded, manager.residency());
 
             manager.update(new ChunkPos(5, 0, 0));
             var away = manager.residency();
-            assertTrue(away.revision() > loaded.revision());
-            assertTrue(away.evictionRevision() > loaded.evictionRevision());
-            assertFalse(away.tokens().containsKey(origin));
+            var removed = new ArrayList<ChunkPos>();
+            away.forEachRemovedSince(loaded, removed::add);
+            assertEquals(List.of(origin), removed);
             manager.awaitGeneration(Duration.ofSeconds(5));
-            assertEquals(
-                    away.evictionRevision(),
-                    manager.residency().evictionRevision(),
-                    "Loading new chunks must not invalidate removal checks");
-            assertTrue(loaded.tokens().containsKey(origin), "Published snapshots must remain immutable");
+            manager.residency().forEachRemovedSince(away, removed::add);
+            assertEquals(List.of(origin), removed, "Loading a new chunk must not evict an existing mesh");
 
             manager.update(origin);
             manager.awaitGeneration(Duration.ofSeconds(5));
-            var reloaded = manager.residency();
-            assertTrue(reloaded.revision() > away.revision());
-            assertTrue(reloaded.evictionRevision() > away.evictionRevision());
-            assertTrue(
-                    !reloaded.tokens().get(origin).equals(loaded.tokens().get(origin)),
-                    "a reload must carry a new token so stale removals cannot hit it");
+            removed.clear();
+            manager.residency().forEachRemovedSince(loaded, removed::add);
+            assertEquals(List.of(origin), removed, "A skipped eviction must still invalidate the original mesh");
         }
     }
 
