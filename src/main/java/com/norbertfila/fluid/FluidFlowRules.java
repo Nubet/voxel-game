@@ -11,6 +11,8 @@ import com.norbertfila.world.WorldBounds;
 import java.util.Set;
 
 final class FluidFlowRules {
+    private static final int DROP_RANGE = 4;
+    static final int FLOW_RADIUS = DROP_RANGE + 1;
     static final int BLOCKED = -2;
     static final int UNAVAILABLE = -3;
     static final int[] DX = {-1, 1, 0, 0};
@@ -101,10 +103,8 @@ final class FluidFlowRules {
     }
 
     private static final class DropSearch {
-        private static final int RANGE = 4;
         // A donor is one step from the recipient, then its routes extend up to four more.
-        private static final int RADIUS = RANGE + 1;
-        private static final int WIDTH = RADIUS * 2 + 1;
+        private static final int WIDTH = FLOW_RADIUS * 2 + 1;
         private static final byte STOP = 1, DROP = 2, OPEN = 3;
 
         private final World world;
@@ -132,14 +132,14 @@ final class FluidFlowRules {
         }
 
         private int distance(int dx, int dz, int incoming, int depth) {
-            int index = (dz + RADIUS) * WIDTH + dx + RADIUS;
+            int index = (dz + FLOW_RADIUS) * WIDTH + dx + FLOW_RADIUS;
             byte cell = cells[index];
             if (cell == 0) {
                 cell = classify(offset(origin, dx, 0, dz));
                 cells[index] = cell;
             }
             if (cell == DROP) return depth;
-            if (cell == STOP || depth == RANGE) return Integer.MAX_VALUE;
+            if (cell == STOP || depth == DROP_RANGE) return Integer.MAX_VALUE;
             int best = Integer.MAX_VALUE;
             for (int direction = 0; direction < DX.length; direction++) {
                 if (direction == (incoming ^ 1)) continue;

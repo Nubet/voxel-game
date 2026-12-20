@@ -211,7 +211,7 @@ public final class FluidSimulator {
     /** Schedules every water block in and next to {@code chunk} that may still flow. */
     private void scan(ChunkPos chunk, long tick) {
         // Include the edge halo: support changes can affect a donor across two chunk axes.
-        int halo = extended ? 5 : 1;
+        int halo = extended ? FluidFlowRules.FLOW_RADIUS : 1;
         // Scan in global y, z, x order because same-tick fluid updates run in scheduling order. Chunks without water
         // are looked up once, so the scan costs almost nothing away from lakes.
         Chunk[] sources = new Chunk[27];
@@ -327,31 +327,64 @@ public final class FluidSimulator {
             // Changing support changes the lateral feed from the block above, even if its state is unchanged.
             schedule(FluidFlowRules.offset(above, dx, 0, dz), tick, dependenciesChanged);
         }
-        if (extended && dependenciesChanged) {
-            // A terrain edit can change a donor's best route four steps away, and its recipients one step farther.
-            for (int dx = -5; dx <= 5; dx++) {
-                for (int dz = -5; dz <= 5; dz++) {
-                    if (Math.abs(dx) + Math.abs(dz) > 5) continue;
-                    for (int dy = 0; dy <= 1; dy++) {
-                        BlockPos affected = FluidFlowRules.offset(position, dx, dy, dz);
-                        if (affected != null
-                                && world.hasChunk(Coordinates.worldToChunk(affected))
-                                && BlockId.isFluid(world.getBlock(affected).orElseThrow())) {
-                            schedule(affected, tick, dependenciesChanged);
-                            for (int direction = 0; direction < FluidFlowRules.DX.length; direction++)
-                                schedule(
-                                        FluidFlowRules.offset(
-                                                affected,
-                                                FluidFlowRules.DX[direction],
-                                                0,
-                                                FluidFlowRules.DZ[direction]),
-                                        tick,
-                                        dependenciesChanged);
-                        }
-                    }
+        if (extended && dependenciesChanged) scheduleAffectedFlows(position, tick);
+    }
+
+    private void scheduleAffectedFlows(BlockPos position, long tick) {
+        // A donor can change its route four steps away and wake recipients one step farther.
+        int radius = FluidFlowRules.FLOW_RADIUS;
+        if (position.y() < WorldBounds.MIN_Y - 1 || position.y() >= WorldBounds.MAX_Y_EXCLUSIVE) return;
+        int minX = (int) Math.floorDiv((long) position.x() - radius, Chunk.SIZE);
+        int maxX = (int) Math.floorDiv((long) position.x() + radius, Chunk.SIZE);
+        int minZ = (int) Math.floorDiv((long) position.z() - radius, Chunk.SIZE);
+        int maxZ = (int) Math.floorDiv((long) position.z() + radius, Chunk.SIZE);
+        int minY = Math.floorDiv(position.y(), Chunk.SIZE), maxY = Math.floorDiv(position.y() + 1, Chunk.SIZE);
+        // The 11x2x11 search overlaps at most two sections on each axis.
+        Chunk[] sources = null;
+        for (int x = minX; x <= maxX; x++)
+            for (int z = minZ; z <= maxZ; z++)
+                for (int y = minY; y <= maxY; y++) {
+                    var chunk = world.getChunk(new ChunkPos(x, y, z));
+                    if (chunk == null || !chunk.containsWater()) continue;
+                    if (sources == null) sources = new Chunk[8];
+                    sources[(x - minX) * 4 + (z - minZ) * 2 + y - minY] = chunk;
                 }
-            }
+        if (sources == null) return;
+
+        // Preserve X/Z/Y order because the scheduler breaks ties by insertion order.
+        int[] scheduled = new int[(radius + 1) * 2 + 1];
+        for (int dx = -radius; dx <= radius; dx++) {
+            int reach = radius - Math.abs(dx);
+            for (int dz = -reach; dz <= reach; dz++)
+                for (int dy = 0; dy <= 1; dy++) {
+                    var affected = FluidFlowRules.offset(position, dx, dy, dz);
+                    if (affected == null) continue;
+                    var section = Coordinates.worldToChunk(affected);
+                    var chunk = sources[(section.x() - minX) * 4 + (section.z() - minZ) * 2 + section.y() - minY];
+                    if (chunk == null) continue;
+                    var local = Coordinates.worldToLocal(affected);
+                    if (!BlockId.isFluid(chunk.get(local.x(), local.y(), local.z()))) continue;
+                    scheduleOnce(scheduled, position, dx, dy, dz, tick);
+                    for (int direction = 0; direction < FluidFlowRules.DX.length; direction++)
+                        scheduleOnce(
+                                scheduled,
+                                position,
+                                dx + FluidFlowRules.DX[direction],
+                                dy,
+                                dz + FluidFlowRules.DZ[direction],
+                                tick);
+                }
         }
+    }
+
+    // Nearby donors share recipients. One int covers 13 Z offsets on both levels of a single X slice.
+    private void scheduleOnce(int[] scheduled, BlockPos position, int dx, int dy, int dz, long tick) {
+        int radius = FluidFlowRules.FLOW_RADIUS + 1;
+        int slice = dx + radius;
+        int bit = 1 << ((dz + radius) * 2 + dy);
+        if ((scheduled[slice] & bit) != 0) return;
+        scheduled[slice] |= bit;
+        schedule(FluidFlowRules.offset(position, dx, dy, dz), tick, true);
     }
 
     private void schedule(BlockPos position, long tick, boolean dependenciesChanged) {
