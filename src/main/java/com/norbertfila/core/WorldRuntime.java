@@ -306,6 +306,7 @@ public final class WorldRuntime implements AutoCloseable {
             Map<Long, Long> issuedAt = new HashMap<>();
             FluidSimulator.Metrics[] fluidMetrics = new FluidSimulator.Metrics[1];
             long[] estimatedChunkBytes = {0};
+            long[] movementWaitingTicks = {0};
             BlockBreaking breaking = new BlockBreaking(world);
             var commands = new GameCommands();
             var teleports = new TeleportController();
@@ -642,13 +643,14 @@ public final class WorldRuntime implements AutoCloseable {
                                 chunks.requestRemesh(waterResult.dirtyChunks());
                                 chunks.requestWaterRemesh(waterResult.levelDirtyChunks());
                                 long playerStarted = System.nanoTime();
-                                if (!state.blocked()
-                                        && !interactionBlocked
-                                        && player
+                                boolean simulatePlayer = !state.blocked() && !interactionBlocked;
+                                movementWaiting = simulatePlayer
+                                        && !player
                                                 .requiredCollisionChunks(
                                                         world, input.peekTick(), dt, state.yaw(), state.pitch())
                                                 .stream()
-                                                .allMatch(chunks::readyForPlayer)) {
+                                                .allMatch(chunks::readyForPlayer);
+                                if (simulatePlayer && !movementWaiting) {
                                     var before = player.mode();
                                     boolean wasFlying = player.flying(),
                                             wasCrouching = player.state().crouching();
@@ -660,7 +662,7 @@ public final class WorldRuntime implements AutoCloseable {
                                         LOG.info("Player crouching changed to "
                                                 + player.state().crouching());
                                 } else {
-                                    movementWaiting = !state.blocked();
+                                    if (movementWaiting) movementWaitingTicks[0]++;
                                     player.pauseInterpolation();
                                 }
                                 playerNanos = System.nanoTime() - playerStarted;
@@ -833,7 +835,12 @@ public final class WorldRuntime implements AutoCloseable {
                                     state.yaw(),
                                     state.pitch(),
                                     contact,
-                                    !activated || state.blocked() || state.paused() || movementWaiting || stalled,
+                                    !activated
+                                            || state.blocked()
+                                            || state.paused()
+                                            || interactionBlocked
+                                            || movementWaiting
+                                            || stalled,
                                     state.appearance(),
                                     tick[0]);
                             long contactNanos = System.nanoTime() - contactStarted;
@@ -885,6 +892,7 @@ public final class WorldRuntime implements AutoCloseable {
                                     actions.size(),
                                     oldestAck,
                                     movementWaiting,
+                                    movementWaitingTicks[0],
                                     estimatedChunkBytes[0],
                                     streamingNanos,
                                     publishNanos,

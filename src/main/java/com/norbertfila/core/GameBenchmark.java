@@ -522,7 +522,7 @@ public final class GameBenchmark {
         private Counters start, end;
         private double retainedHeapMb, profilerOverheadUs;
         private double frameMeanMs, frameMaxMs;
-        private long reservoirReplacements, oldestAckMax, movementWaitingTicks;
+        private long reservoirReplacements, oldestAckMax;
         private long meshPipelineBytesMax;
         private double startX, startZ, travelledBlocks;
         private int over6944, genQueueMax, meshQueueMax;
@@ -570,7 +570,6 @@ public final class GameBenchmark {
             genQueueMax = Math.max(genQueueMax, metrics.streaming().generationQueued());
             meshQueueMax = Math.max(meshQueueMax, metrics.streaming().meshQueued());
             oldestAckMax = Math.max(oldestAckMax, metrics.oldestAckNanos());
-            if (metrics.movementWaiting()) movementWaitingTicks++;
             meshPipelineBytesMax = Math.max(
                     meshPipelineBytesMax,
                     metrics.outstandingMeshBytes() + metrics.streaming().readyMeshBytes());
@@ -781,7 +780,7 @@ public final class GameBenchmark {
                     .put("meshQueueMax", meshQueueMax)
                     .put("meshPipelineMaxMB", megabytes(meshPipelineBytesMax))
                     .put("oldestAckMaxMs", oldestAckMax / 1e6)
-                    .put("movementWaitingTicks", movementWaitingTicks)
+                    .put("movementWaitingTicks", end.movementWaitingTicks() - start.movementWaitingTicks())
                     .put("travelledBlocks", travelledBlocks)
                     .put("renderAllocMBps", megabytes(end.renderAllocated() - start.renderAllocated()) / seconds)
                     .put("worldAllocMBps", megabytes(end.worldAllocated() - start.worldAllocated()) / seconds)
@@ -865,6 +864,7 @@ public final class GameBenchmark {
             long gpuMeshBytes,
             long gpuArenaBytes,
             int gpuArenas,
+            long movementWaitingTicks,
             long chunkBytes) {
         static Counters sample(WorldRuntime runtime, WorldRuntime.Frame state, TerrainRenderer renderer) {
             var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
@@ -890,6 +890,7 @@ public final class GameBenchmark {
                     renderer.memoryStats().allocated(),
                     renderer.memoryStats().arenaBytes(),
                     renderer.memoryStats().arenas(),
+                    state.metrics().movementWaitingTicks(),
                     state.metrics().estimatedChunkBytes());
         }
     }

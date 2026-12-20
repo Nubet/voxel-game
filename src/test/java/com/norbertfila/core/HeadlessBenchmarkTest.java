@@ -60,6 +60,8 @@ class HeadlessBenchmarkTest {
         assertTrue(settled.contains("\"generationPending\":0,"));
         assertTrue(settled.contains("\"meshPending\":0,"));
         assertTrue(settled.contains("\"remeshPending\":0,"));
+        assertTrue(settled.contains("\"movementWaiting\":false,"));
+        assertTrue(settled.contains("\"movementWaitingTicks\":0,"));
         for (int tick = 1; tick <= 37; tick++) {
             assertTrue(events.get(tick + 2).contains("\"event\":\"tick\""));
             assertTrue(events.get(tick + 2).contains("\"tick\":" + tick + ","));

@@ -1154,6 +1154,36 @@ class WorldRuntimeTest {
     }
 
     @Test
+    void onlyMissingCollisionDataCountsAsWaitingForMovement() throws Exception {
+        var terrain = new Flat();
+        try (var runtime = start(terrain, directory.resolve("movement-waits.vxl"))) {
+            runtime.controls(controls(false, false));
+            var before = await(runtime, f -> f.tick() >= 3);
+            long initial = before.metrics().movementWaitingTicks();
+            terrain.blockWorkers = true;
+            try {
+                assertTrue(runtime.offer(new WorldRuntime.Teleport(1000.5, 6, 1000.5)));
+                var teleported = await(runtime, f -> f.playerState().position().x() == 1000.5);
+                assertFalse(teleported.metrics().movementWaiting());
+                assertEquals(initial, teleported.metrics().movementWaitingTicks());
+                assertTrue(terrain.workerEntered.await(2, TimeUnit.SECONDS));
+                assertTrue(runtime.offer(new WorldRuntime.NextMode()));
+                var waiting = await(runtime, f -> f.metrics().movementWaiting());
+                var later = await(runtime, f -> f.tick() >= waiting.tick() + 3);
+                assertEquals(
+                        later.tick() - waiting.tick(),
+                        later.metrics().movementWaitingTicks()
+                                - waiting.metrics().movementWaitingTicks());
+            } finally {
+                terrain.release.countDown();
+            }
+            var ready = await(runtime, f -> f.mode() == PlayerController.Mode.SURVIVAL);
+            assertFalse(ready.metrics().movementWaiting());
+            assertTrue(ready.metrics().movementWaitingTicks() > initial);
+        }
+    }
+
+    @Test
     void blockedGenerationKeepsLoadingResponsiveWithoutAdvancingSimulation() throws Exception {
         Flat terrain = new Flat();
         terrain.blockWorkers = true;

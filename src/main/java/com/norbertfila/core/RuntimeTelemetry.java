@@ -13,6 +13,8 @@ final class RuntimeTelemetry {
                 .put("tick", frame.tick())
                 .put("ready", frame.ready())
                 .put("paused", frame.paused())
+                .put("movementWaiting", m.movementWaiting())
+                .put("movementWaitingTicks", m.movementWaitingTicks())
                 .put("publishedAgeNs", System.nanoTime() - frame.publishedAt())
                 .put("x", frame.eye().x())
                 .put("y", frame.eye().y())

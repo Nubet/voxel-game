@@ -23,6 +23,7 @@ public record SimulationMetrics(
         int queuedActions,
         long oldestAckNanos,
         boolean movementWaiting,
+        long movementWaitingTicks,
         long estimatedChunkBytes,
         long streamingNanos,
         long publishNanos,
