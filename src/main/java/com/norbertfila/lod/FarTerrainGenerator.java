@@ -5,6 +5,7 @@ import com.norbertfila.generation.TerrainSummary;
 import com.norbertfila.world.BlockId;
 import com.norbertfila.world.BlockRegistry;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 
 /**
@@ -16,8 +17,14 @@ import java.util.Objects;
  */
 public final class FarTerrainGenerator {
     private static final BlockRegistry BLOCKS = BlockRegistry.DEFAULT;
+    private static final int EDITED_TILES = 8;
+
+    private record SampleKey(int tileX, int tileZ, int step) {}
+
+    private record Samples(TerrainSource.SurfaceSample[] columns, byte[] tints, int[] border) {}
 
     private final TerrainSource source;
+    private final LinkedHashMap<SampleKey, Samples> recent = new LinkedHashMap<>(EDITED_TILES, .75f, true);
 
     public FarTerrainGenerator(TerrainSource source) {
         this.source = Objects.requireNonNull(source);
@@ -36,17 +43,27 @@ public final class FarTerrainGenerator {
         byte[] wallMaterials = new byte[heights.length];
         var wallColumns = new FarTerrainTile.WallColumn[heights.length];
         int[] waterTops = new int[heights.length];
-        byte[] tints = new byte[heights.length];
+        SampleKey key = edits.revision() == 0 ? null : new SampleKey(tileX, tileZ, sampleStep);
+        Samples cached = key == null ? null : lookup(key);
+        var columns = key != null && cached == null ? new TerrainSource.SurfaceSample[heights.length] : null;
+        byte[] tints =
+                cached == null ? new byte[heights.length] : cached.tints().clone();
         Arrays.fill(waterTops, FarTerrainTile.NO_WATER);
         for (int cellZ = 0; cellZ < cells; cellZ++)
             for (int cellX = 0; cellX < cells; cellX++) {
                 if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-                var sample = source.sampleArea(originX + cellX * sampleStep, originZ + cellZ * sampleStep, sampleStep);
+                int index = cellZ * cells + cellX;
+                TerrainSource.SurfaceSample sample;
+                if (cached == null) {
+                    sample = source.sampleArea(originX + cellX * sampleStep, originZ + cellZ * sampleStep, sampleStep);
+                    tints[index] = (byte) source.tintIndex(sample.x(), sample.z());
+                    if (columns != null) columns[index] = sample;
+                } else {
+                    sample = cached.columns()[index];
+                }
                 int x = sample.x(), z = sample.z();
                 TerrainSummary terrain = sample.terrain();
                 int column = edits.find(x, z);
-                int index = cellZ * cells + cellX;
-                tints[index] = (byte) source.tintIndex(x, z);
                 long surface = surface(terrain, edits, column);
                 heights[index] = (int) (surface >> 8);
                 materials[index] = (byte) surface;
@@ -56,6 +73,7 @@ public final class FarTerrainGenerator {
                     wallColumns[index] = new FarTerrainTile.WallColumn(terrain, edits, column);
                 waterTops[index] = waterTop(terrain, edits, column, heights[index]);
             }
+        if (columns != null) remember(key, new Samples(columns, tints.clone(), null));
         for (int column = 0; column < edits.columnCount(); column++) {
             int localX = edits.columnX(column) - originX, localZ = edits.columnZ(column) - originZ;
             int index = localZ / sampleStep * cells + localX / sampleStep;
@@ -88,6 +106,21 @@ public final class FarTerrainGenerator {
                 FarCanopyMesher.mesh(source, originX, originZ, sampleStep, edits));
     }
 
+    // Only keep generated data for recently edited tiles. Build outside the lock so cancellation
+    // can't expose a partial grid or interrupt another worker rebuilding the same tile.
+    private Samples lookup(SampleKey key) {
+        synchronized (recent) {
+            return recent.get(key);
+        }
+    }
+
+    private void remember(SampleKey key, Samples samples) {
+        synchronized (recent) {
+            recent.put(key, samples);
+            if (recent.size() > EDITED_TILES) recent.pollFirstEntry();
+        }
+    }
+
     /**
      * Generated heights of the cells just outside a tile in the layout {@link FarTileMesher#mesh} expects. Edits are
      * left out; a neighbor tile draws its own edited walls, and the edge skirt hides small disagreements.
@@ -98,6 +131,10 @@ public final class FarTerrainGenerator {
         int cells = FarTerrainTile.SIZE / sampleStep;
         int originX = Math.multiplyExact(tileX, FarTerrainTile.SIZE);
         int originZ = Math.multiplyExact(tileZ, FarTerrainTile.SIZE);
+        SampleKey key = new SampleKey(tileX, tileZ, sampleStep);
+        Samples cached = lookup(key);
+        if (cached != null && cached.border() != null) return cached.border().clone();
+
         int[] border = new int[4 * cells];
         for (int cell = 0; cell < cells; cell++) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
@@ -114,6 +151,11 @@ public final class FarTerrainGenerator {
             border[3 * cells + cell] = source.sampleArea(originX + along, originZ + FarTerrainTile.SIZE, sampleStep)
                     .terrain()
                     .surfaceHeight();
+        }
+        if (cached != null) {
+            synchronized (recent) {
+                recent.replace(key, new Samples(cached.columns(), cached.tints(), border.clone()));
+            }
         }
         return border;
     }
