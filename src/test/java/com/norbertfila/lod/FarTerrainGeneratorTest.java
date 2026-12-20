@@ -131,6 +131,69 @@ class FarTerrainGeneratorTest {
     }
 
     @Test
+    void editedTilesReuseTheGeneratedGridAndBorderWhileApplyingEachSnapshot() {
+        var source = new FlatSource() {
+            int samples;
+            int tints;
+
+            @Override
+            public TerrainSummary sample(int x, int z) {
+                samples++;
+                return super.sample(x, z);
+            }
+
+            @Override
+            public int tintIndex(int x, int z) {
+                tints++;
+                return 17;
+            }
+        };
+        var far = new FarTerrainGenerator(source);
+        var position = new BlockPos(-62, SEA + 2, 2);
+        overlay.set(position, BlockId.BRICKS, 64);
+        var placed = far.generate(-1, 0, 4, overlay.edits(-64, 0, 64));
+        int[] border = far.border(-1, 0, 4);
+        border[0] = 999;
+        int samples = source.samples, tints = source.tints;
+
+        overlay.remove(position, 64);
+        var restored = far.generate(-1, 0, 4, overlay.edits(-64, 0, 64));
+        assertEquals(SURFACE, far.border(-1, 0, 4)[0]);
+        assertEquals(samples, source.samples);
+        assertEquals(tints, source.tints);
+        assertEquals(17, restored.tintAt(0, 0));
+        assertEquals(SEA + 2, placed.heightAt(0, 0));
+        assertEquals(FarTerrainTile.NO_WATER, placed.waterTopAt(0, 0));
+        assertEquals(SURFACE, restored.heightAt(0, 0));
+        assertEquals(SEA, restored.waterTopAt(0, 0));
+        assertTrue(restored.editRevision() > placed.editRevision());
+
+        far.generate(-1, 0, 8, overlay.edits(-64, 0, 64));
+        assertEquals(samples + 8 * 8, source.samples);
+        overlay.set(new BlockPos(2, SEA + 2, 2), BlockId.WATER, 64);
+        var other = far.generate(0, 0, 4, overlay.edits(0, 0, 64));
+        assertEquals(FarTerrainTile.NO_WATER, other.waterTopAt(1, 1));
+    }
+
+    @Test
+    void interruptedSamplingNeverPublishesAnIncompleteGrid() {
+        var source = new FlatSource() {
+            int remaining = 10;
+
+            @Override
+            public TerrainSummary sample(int x, int z) {
+                if (--remaining == 0) throw new java.util.concurrent.CancellationException();
+                return super.sample(x, z);
+            }
+        };
+        var far = new FarTerrainGenerator(source);
+        overlay.set(new BlockPos(62, 33, 62), BlockId.BRICKS, 64);
+        var snapshot = overlay.edits(0, 0, 64);
+        assertThrows(java.util.concurrent.CancellationException.class, () -> far.generate(0, 0, 4, snapshot));
+        assertEquals(33, far.generate(0, 0, 4, snapshot).heightAt(15, 15));
+    }
+
+    @Test
     void editRevisionGrowsWhenAChangeIsRemoved() {
         BlockPos position = new BlockPos(20, SURFACE + 1, 20);
         overlay.set(position, BlockId.STONE, 64);
