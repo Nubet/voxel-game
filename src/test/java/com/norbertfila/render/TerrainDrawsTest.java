@@ -58,6 +58,61 @@ class TerrainDrawsTest {
         assertEquals(0, draws.culled());
     }
 
+    @Test
+    void groupsEachSolidLayerByArenaInFirstSeenOrder() {
+        var near = new ChunkPos(0, 0, -1);
+        var far = new ChunkPos(0, 0, -3);
+        for (ChunkPos p : new ChunkPos[] {near, position, far}) {
+            int buffer = p.equals(position) ? 2 : 7;
+            solids.put(p, new GpuMesh(buffer, 0, QuadMesh.Format.SOLID, new QuadRanges(1, 1, 0), 16, () -> {}));
+            draws.meshChanged(p);
+        }
+        draws.prepare(projection, 0, 0, 0);
+        var commands = draws.commands();
+        assertEquals(6, commands.draws());
+        assertEquals(4, commands.runs());
+        for (int layer = 0; layer < 2; layer++) {
+            int first = layer * 2;
+            assertEquals(7, commands.runBuffer(first));
+            assertEquals(2, commands.runCount(first));
+            assertEquals(2, commands.runBuffer(first + 1));
+            assertEquals(1, commands.runCount(first + 1));
+            int start = commands.runStart(first);
+            assertEquals(near.z(), commands.chunks()[start * DrawCommands.CHUNK_INTS + 2]);
+            assertEquals(far.z(), commands.chunks()[(start + 1) * DrawCommands.CHUNK_INTS + 2]);
+        }
+        solids.remove(position);
+        update();
+        assertEquals(2, commands.runs());
+        assertEquals(4, commands.draws());
+    }
+
+    @Test
+    void drawsOpaqueFluidFirstAndWaterBeforeGlassAtTheSamePosition() {
+        var near = new ChunkPos(0, 0, -1);
+        water.put(near, new GpuMesh(3, 0, QuadMesh.Format.WATER, new QuadRanges(0, 0, 1), 16, () -> {}));
+        draws.meshChanged(near);
+        solids.put(position, new GpuMesh(1, 0, QuadMesh.Format.SOLID, new QuadRanges(0, 0, 1), 8, () -> {}));
+        water.put(position, new GpuMesh(2, 0, QuadMesh.Format.WATER, new QuadRanges(1, 0, 1), 32, () -> {}));
+        update();
+        var commands = draws.commands();
+        assertEquals(4, commands.draws());
+        assertEquals(4, commands.runs());
+        assertEquals(TerrainDraws.OPAQUE_FLUID_PASS, commands.runPass(0));
+        assertEquals(2, commands.runBuffer(1));
+        assertEquals(TerrainDraws.TRANSLUCENT_SOLID_PASS, commands.runPass(2));
+        assertEquals(1, commands.runBuffer(2));
+        assertEquals(3, commands.runBuffer(3));
+        solids.remove(position);
+        water.remove(near);
+        draws.meshChanged(near);
+        water.put(position, new GpuMesh(2, 0, QuadMesh.Format.WATER, new QuadRanges(1, 0, 0), 16, () -> {}));
+        update();
+        assertFalse(draws.hasTranslucent());
+        assertEquals(1, commands.draws());
+        assertEquals(TerrainDraws.OPAQUE_FLUID_PASS, commands.runPass(0));
+    }
+
     private void update() {
         draws.meshChanged(position);
         draws.prepare(projection, 0, 0, 0);
