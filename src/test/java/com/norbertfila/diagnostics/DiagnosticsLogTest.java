@@ -2,9 +2,13 @@ package com.norbertfila.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.norbertfila.persistence.SaveScheduler;
+import com.norbertfila.persistence.TestWorlds;
+import com.norbertfila.persistence.world.WorldIo;
 import com.norbertfila.streaming.ChunkScheduler;
 import com.norbertfila.streaming.ChunkTask;
 import com.norbertfila.world.ChunkPos;
+import com.norbertfila.world.World;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,19 +32,19 @@ class DiagnosticsLogTest {
         var global = Logger.getLogger("").getHandlers();
         var handler = Thread.getDefaultUncaughtExceptionHandler();
         var directory = root.resolve("100% local");
-        try (var log = new DiagnosticsLog(directory)) {
+        try (var log = new DiagnosticsLog(directory.toString())) {
             assertArrayEquals(global, Logger.getLogger("").getHandlers());
             Logger.getLogger("com.norbertfila.core.Game").warning("game");
             Logger.getLogger("com.norbertfila.persistence.SaveScheduler").warning("save");
             Logger.getLogger("unrelated.library").info("foreign");
-            DiagnosticsLog.context("session=73");
+            RuntimeContext.set("session=73");
             try (var pool = new ChunkScheduler<String>(1, 2, 2)) {
                 assertTrue(pool.submit(new ChunkTask<>(new ChunkPos(-3, 4, 0), 17, () -> {
                     throw new IllegalStateException("line one\n\"line two\"");
                 })));
                 while (pool.pollReady() == null) Thread.sleep(2);
             } finally {
-                DiagnosticsLog.context(null);
+                RuntimeContext.set(null);
             }
         }
         assertArrayEquals(handlers, application.getHandlers());
@@ -67,10 +71,41 @@ class DiagnosticsLogTest {
     void unreadableLogDirectoryDoesNotStopTheGameOrLeakHandlers() throws IOException {
         var application = Logger.getLogger("com.norbertfila");
         var handlers = application.getHandlers();
-        try (var log = new DiagnosticsLog(Files.createFile(root.resolve("file")))) {
+        try (var log = new DiagnosticsLog(Files.createFile(root.resolve("file")).toString())) {
             assertEquals(handlers.length + 1, application.getHandlers().length);
         }
         assertArrayEquals(handlers, application.getHandlers());
+    }
+
+    @Test
+    void invalidPathStillInstallsConsoleLogging() {
+        var application = Logger.getLogger("com.norbertfila");
+        var handlers = application.getHandlers();
+        try (var log = new DiagnosticsLog("bad\0path")) {
+            assertEquals(handlers.length + 1, application.getHandlers().length);
+        }
+        assertArrayEquals(handlers, application.getHandlers());
+    }
+
+    @Test
+    @Timeout(10)
+    void saveFailuresKeepTheirWorldSessionOnRetryWithoutChangingTheCaller() throws Exception {
+        try (var log = new DiagnosticsLog(root.toString());
+                var io = new WorldIo()) {
+            var saves = new SaveScheduler(io, root.resolve("missing.vxl"), 42);
+            saves.request(TestWorlds.capture(42, 1, new World()));
+            while (saves.failure() == null) Thread.sleep(2);
+            saves.retry();
+            while (saves.failure() == null) Thread.sleep(2);
+            assertEquals("unavailable", RuntimeContext.value());
+        }
+        try (var files = Files.list(root)) {
+            var failures = Files.readAllLines(files.findFirst().orElseThrow()).stream()
+                    .filter(line -> line.contains("World save failed"))
+                    .toList();
+            assertEquals(2, failures.size());
+            assertTrue(failures.stream().allMatch(line -> line.contains("\"context\":\"session=42\"")));
+        }
     }
 
     @Test

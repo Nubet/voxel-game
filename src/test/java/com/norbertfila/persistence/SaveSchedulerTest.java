@@ -33,7 +33,7 @@ class SaveSchedulerTest {
             }
             WorldStateCodec.write(target, snapshot);
         })) {
-            var saves = new SaveScheduler(io, path);
+            var saves = new SaveScheduler(io, path, 1);
             saves.request(snapshot(1));
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             saves.request(snapshot(2));
@@ -62,7 +62,7 @@ class SaveSchedulerTest {
             WorldStateCodec.write(target, snapshot);
             throw new IOException("Lost acknowledgement");
         })) {
-            var saves = new SaveScheduler(io, path);
+            var saves = new SaveScheduler(io, path, 1);
             saves.request(snapshot(1));
             await(() -> saves.failure() != null);
             saves.retry();

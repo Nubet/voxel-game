@@ -3,6 +3,7 @@ package com.norbertfila.diagnostics;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -27,15 +28,16 @@ public final class DiagnosticsLog implements AutoCloseable {
     private boolean closed;
 
     public static DiagnosticsLog install() {
-        return new DiagnosticsLog(Path.of(System.getProperty("voxel.logDir", "logs")));
+        return new DiagnosticsLog(System.getProperty("voxel.logDir", "logs"));
     }
 
-    DiagnosticsLog(Path directory) {
+    DiagnosticsLog(String location) {
         console.setLevel(Level.INFO);
         LOG.setUseParentHandlers(false);
         LOG.setLevel(Level.ALL);
         LOG.addHandler(console);
         try {
+            Path directory = Path.of(location);
             Files.createDirectories(directory);
             String pattern = directory.toAbsolutePath().toString().replace("%", "%%") + "/voxel-"
                     + LocalDateTime.now().format(START_TIME) + "-%g.jsonl";
@@ -44,7 +46,7 @@ public final class DiagnosticsLog implements AutoCloseable {
             file.setFormatter(new JsonLogFormatter());
             file.setLevel(Level.ALL);
             LOG.addHandler(file);
-        } catch (IOException failure) {
+        } catch (IOException | InvalidPathException failure) {
             LOG.log(Level.WARNING, "Cannot open diagnostics file, continuing with console logging", failure);
         }
         Thread.setDefaultUncaughtExceptionHandler(uncaught);
@@ -54,10 +56,6 @@ public final class DiagnosticsLog implements AutoCloseable {
 
     public static Logger logger(Class<?> source) {
         return Logger.getLogger(source.getName());
-    }
-
-    public static void context(String value) {
-        RuntimeContext.set(value);
     }
 
     @Override

@@ -6,8 +6,19 @@ public final class RuntimeContext {
 
     private RuntimeContext() {}
 
-    public static void set(String value) {
-        CURRENT.set(value);
+    static void set(String value) {
+        if (value == null) CURRENT.remove();
+        else CURRENT.set(value);
+    }
+
+    public static void inSession(long id, Runnable action) {
+        String previous = CURRENT.get();
+        set("session=" + id);
+        try {
+            action.run();
+        } finally {
+            set(previous);
+        }
     }
 
     public static String value() {
