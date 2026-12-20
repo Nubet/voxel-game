@@ -1,11 +1,16 @@
 package com.norbertfila.core;
 
 import com.norbertfila.diagnostics.JsonLine;
+import com.norbertfila.persistence.SaveScheduler;
 
 final class RuntimeTelemetry {
     private RuntimeTelemetry() {}
 
     static JsonLine append(JsonLine record, WorldRuntime.Frame frame) {
+        return append(record, frame, frame.metrics().save());
+    }
+
+    static JsonLine append(JsonLine record, WorldRuntime.Frame frame, SaveScheduler.Metrics save) {
         var m = frame.metrics();
         var s = m.streaming();
         var far = m.far();
@@ -41,9 +46,9 @@ final class RuntimeTelemetry {
                 .put("farBuildNs", far.buildNanos())
                 .put("mobs", m.mobs())
                 .put("dirtyChunks", m.dirtyChunks())
-                .put("saveFailed", m.save().failed())
-                .put("savedRevision", m.save().savedRevision())
-                .put("saveNs", m.save().workerNanos())
+                .put("saveFailed", save.failed())
+                .put("savedRevision", save.savedRevision())
+                .put("saveNs", save.workerNanos())
                 .put("pendingWater", frame.pendingWater())
                 .put("tickNs", m.tickNanos())
                 .put("streamingNs", m.streamingNanos())

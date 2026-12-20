@@ -1068,6 +1068,10 @@ public final class WorldRuntime implements AutoCloseable {
         return saves.failure();
     }
 
+    SaveScheduler.Metrics saveMetrics() {
+        return saves.metrics();
+    }
+
     public WorldSnapshot retainedSnapshot() {
         return finalSnapshot;
     }

@@ -16,9 +16,9 @@ public final class SaveScheduler {
     private final Path target;
     private final long sessionId;
     private WorldSnapshot pending, active;
-    private CompletableFuture<Void> work;
+    private CompletableFuture<Long> work;
     private Throwable failure;
-    private long savedRevision = -1, started, workerNanos;
+    private long savedRevision = -1, workerNanos;
 
     public SaveScheduler(WorldIo io, Path target, long sessionId) {
         this.sessionId = sessionId;
@@ -39,7 +39,7 @@ public final class SaveScheduler {
     public synchronized void poll() {
         if (work != null && work.isDone()) {
             try {
-                work.join();
+                workerNanos = work.join();
                 savedRevision = active.sequence();
             } catch (CompletionException failed) {
                 failure = failed.getCause();
@@ -48,14 +48,12 @@ public final class SaveScheduler {
                         sessionId,
                         () -> LOG.log(Level.WARNING, "World save failed; snapshot retained at " + target, failure));
             }
-            workerNanos = System.nanoTime() - started;
             active = null;
             work = null;
         }
         if (work == null && pending != null && failure == null) {
             active = pending;
             pending = null;
-            started = System.nanoTime();
             work = io.write(target, active);
         }
     }
