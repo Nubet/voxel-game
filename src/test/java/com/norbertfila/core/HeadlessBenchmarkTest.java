@@ -48,11 +48,18 @@ class HeadlessBenchmarkTest {
                 run);
         var lines = Files.readAllLines(output);
         assertTrue(lines.stream().allMatch(line -> line.contains("\"runId\":\"" + run + "\"")));
+        assertTrue(lines.stream().allMatch(line -> line.contains("\"schema\":2,")));
         var events = lines.stream()
                 .filter(line -> !line.contains("\"event\":\"progress\""))
                 .toList();
         assertEquals(41, events.size());
-        assertTrue(events.getFirst().contains("\"event\":\"started\""));
+        var started = events.getFirst();
+        assertTrue(started.contains("\"event\":\"started\""));
+        assertTrue(started.contains("\"simulationDistance\":2,"));
+        assertTrue(started.contains("\"maxHeapBytes\":" + Runtime.getRuntime().maxMemory()));
+        assertTrue(started.contains("\"cpus\":" + Runtime.getRuntime().availableProcessors()));
+        assertTrue(started.contains("\"os\":\"" + System.getProperty("os.name")));
+        assertTrue(started.contains("\"jfr\":"));
         assertTrue(events.get(1).contains("\"event\":\"spawnReady\""));
         var settled = events.get(2);
         assertTrue(settled.contains("\"event\":\"settled\""));
