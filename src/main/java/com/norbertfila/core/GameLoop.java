@@ -53,6 +53,7 @@ import com.norbertfila.render.UiRenderer;
 import com.norbertfila.render.UnderwaterVisibility;
 import com.norbertfila.simulation.FixedSimulation;
 import com.norbertfila.streaming.ChunkManager;
+import com.norbertfila.streaming.ChunkResidency;
 import com.norbertfila.ui.AttackIndicator;
 import com.norbertfila.ui.ChatOverlay;
 import com.norbertfila.ui.DebugOverlay;
@@ -238,8 +239,7 @@ public final class GameLoop {
         long frameStarted = System.nanoTime();
         WorldRuntime runtime = session.runtime();
         double previous = window.time();
-        Map<ChunkPos, Long> residents = Map.of();
-        long residencyRevision = 0, evictionRevision = 0;
+        ChunkResidency residents = ChunkResidency.EMPTY;
         Map<ChunkPos, WorldRuntime.SessionMesh> pending = new HashMap<>();
         UnderwaterVisibility visibility = new UnderwaterVisibility();
         UiCanvas canvas = new UiCanvas();
@@ -551,19 +551,13 @@ public final class GameLoop {
             state = runtime.frame();
             long interpolationTime = System.nanoTime();
             if (state != null) {
-                if (state.residency().revision() != residencyRevision) {
-                    var current = state.residents();
-                    if (state.residency().evictionRevision() != evictionRevision) {
-                        for (var entry : residents.entrySet()) {
-                            if (entry.getValue().equals(current.get(entry.getKey()))) continue;
-                            var removed = pending.remove(entry.getKey());
-                            if (removed != null) runtime.acknowledge(removed, false);
-                            renderer.remove(entry.getKey());
-                        }
-                        evictionRevision = state.residency().evictionRevision();
-                    }
-                    residents = current;
-                    residencyRevision = state.residency().revision();
+                if (state.residency() != residents) {
+                    state.residency().forEachRemovedSince(residents, position -> {
+                        var removed = pending.remove(position);
+                        if (removed != null) runtime.acknowledge(removed, false);
+                        renderer.remove(position);
+                    });
+                    residents = state.residency();
                 }
                 var eye = state.interpolatedEye(interpolationTime);
                 state.cameraEnvironment().position(camera, eye, width[0], height[0]);
