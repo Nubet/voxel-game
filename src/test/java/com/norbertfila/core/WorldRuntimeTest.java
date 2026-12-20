@@ -37,6 +37,20 @@ import org.junit.jupiter.api.io.TempDir;
 
 class WorldRuntimeTest {
     @Test
+    void firstReadyFrameIncludesItsPublishedMeshBatch() throws Exception {
+        try (var runtime = start(new Flat(), directory.resolve("published.vxl"))) {
+            var first = await(runtime, WorldRuntime.Frame::ready);
+            assertTrue(first.metrics().publishedMeshes() > 0);
+            assertEquals(first.metrics().outstandingAcks(), first.metrics().publishedMeshes());
+            for (int i = 0; i < first.metrics().publishedMeshes(); i++) {
+                var mesh = runtime.pollMesh();
+                assertNotNull(mesh);
+                assertEquals(first.sessionId(), mesh.sessionId());
+            }
+        }
+    }
+
+    @Test
     void loadingSamplesWorldMetricsEverySixtyPublicationsWhileGameTimeIsFrozen() throws Exception {
         var terrain = new Flat();
         var save = TestWorlds.prepare(directory.resolve("metrics.vxl"), terrain.seed(), terrain.generatorVersion());

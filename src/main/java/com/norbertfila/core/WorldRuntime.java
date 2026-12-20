@@ -90,7 +90,7 @@ public final class WorldRuntime implements AutoCloseable {
     private final ArrayBlockingQueue<Action> actions = new ArrayBlockingQueue<>(CAPACITY);
     private final ArrayBlockingQueue<GameCommands.Reply> commandReplies = new ArrayBlockingQueue<>(CAPACITY);
     private final ArrayBlockingQueue<Acknowledgement> acknowledgements = new ArrayBlockingQueue<>(MESH_CAPACITY);
-    private final ArrayBlockingQueue<SessionMesh> meshes = new ArrayBlockingQueue<>(MESH_CAPACITY);
+    private final Deque<SessionMesh> meshes = new ArrayDeque<>(MESH_CAPACITY);
     private final AtomicReference<Controls> controls =
             new AtomicReference<>(new Controls(PlayerInput.NONE, -90, -25, true, false, 4));
     private final AtomicReference<Frame> frame = new AtomicReference<>();
@@ -208,7 +208,26 @@ public final class WorldRuntime implements AutoCloseable {
     }
 
     public SessionMesh pollMesh() {
-        return meshes.poll();
+        synchronized (meshes) {
+            return meshes.pollFirst();
+        }
+    }
+
+    private int queuedMeshes() {
+        synchronized (meshes) {
+            return meshes.size();
+        }
+    }
+
+    private void publish(Frame next, List<ChunkManager.MeshResult> ready) {
+        // A consumer must see the frame that validates a mesh before it can take that mesh.
+        synchronized (meshes) {
+            if (meshes.size() + ready.size() > MESH_CAPACITY)
+                throw new IllegalStateException("Mesh publication capacity exceeded");
+            for (var mesh : ready) meshes.addLast(new SessionMesh(sessionId, mesh));
+            frame.set(next);
+        }
+        if (onPublished != null) onPublished.accept(this, next);
     }
 
     public Frame frame() {
@@ -490,7 +509,7 @@ public final class WorldRuntime implements AutoCloseable {
                             // Upload backpressure must not prevent collision-data admission.
                             int meshBudget = Math.min(
                                     ChunkManager.RESULTS_PER_UPDATE,
-                                    Math.min(MESH_CAPACITY - outstanding.size(), meshes.remainingCapacity()));
+                                    Math.min(MESH_CAPACITY - outstanding.size(), MESH_CAPACITY - queuedMeshes()));
                             List<ChunkManager.MeshResult> ready = chunks.processResults(
                                             ChunkManager.RESULTS_PER_UPDATE, meshBudget)
                                     .meshes();
@@ -888,7 +907,7 @@ public final class WorldRuntime implements AutoCloseable {
                                     chunks.metrics(),
                                     saves.metrics(),
                                     outstanding.size(),
-                                    meshes.size(),
+                                    queuedMeshes() + ready.size(),
                                     actions.size(),
                                     oldestAck,
                                     movementWaiting,
@@ -901,7 +920,7 @@ public final class WorldRuntime implements AutoCloseable {
                                     mobNanos,
                                     mobLifecycle.size(),
                                     lightNanos);
-                            frame.set(new Frame(
+                            var nextFrame = new Frame(
                                     sessionId,
                                     poseReady[0],
                                     state.yaw(),
@@ -947,12 +966,8 @@ public final class WorldRuntime implements AutoCloseable {
                                     blockLight,
                                     playerHealth.value(),
                                     playerHealth.hurtTicks() / (float) Health.HURT_TICKS,
-                                    arrows.renderSnapshot()));
-                            for (var mesh : ready) {
-                                if (!meshes.offer(new SessionMesh(sessionId, mesh)))
-                                    throw new IllegalStateException("Mesh publication capacity exceeded");
-                            }
-                            if (onPublished != null) onPublished.accept(this, frame.get());
+                                    arrows.renderSnapshot());
+                            publish(nextFrame, ready);
                         });
                         LockSupport.parkNanos(1_000_000);
                     }
