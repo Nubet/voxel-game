@@ -1,18 +1,16 @@
 package com.norbertfila.render;
 
+import static com.norbertfila.render.TerrainDraws.OPAQUE_FLUID_PASS;
+import static com.norbertfila.render.TerrainDraws.TRANSLUCENT_SOLID_PASS;
 import static org.lwjgl.opengl.GL46C.*;
 
 import com.norbertfila.light.BlockLightState;
 import com.norbertfila.meshing.ChunkMesh;
 import com.norbertfila.meshing.QuadMesh;
 import com.norbertfila.streaming.ChunkManager.MeshResult;
-import com.norbertfila.streaming.RegionIndex;
-import com.norbertfila.world.Chunk;
 import com.norbertfila.world.ChunkPos;
 import com.norbertfila.world.RenderLayer;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -28,8 +26,6 @@ public final class TerrainRenderer implements AutoCloseable {
     private static final Logger LOG = Logger.getLogger(TerrainRenderer.class.getName());
     private static final long DEFAULT_GPU_BUDGET_BYTES = 256L * 1024 * 1024;
     private static final long ARENA_BYTES = 1024L * 1024;
-    private static final int TRANSLUCENT_SOLID_PASS = 3;
-    private static final int OPAQUE_FLUID_PASS = 4;
     private final GpuMemoryBudget memoryBudget;
     private final GpuMemoryBudget arenaBudget;
     private final QuadArenas solidArenas;
@@ -37,23 +33,13 @@ public final class TerrainRenderer implements AutoCloseable {
     // Solid and water parts of a chunk are separate GPU meshes so either can be replaced alone.
     private final GpuMeshPool solidMeshes;
     private final GpuMeshPool waterMeshes;
-    private final Frustum frustum = new Frustum();
-    private final BackToFront translucentOrder = new BackToFront();
-    private final List<ChunkPos> visibleChunks = new ArrayList<>();
-    private long cullNanos;
-    private final List<ChunkPos> visibleSolids = new ArrayList<>();
-    private final List<ChunkPos> visibleTranslucent = new ArrayList<>();
+    private final TerrainDraws draws;
     private final UploadQueue uploads = new UploadQueue();
-    private final RegionIndex regionIndex;
-    private final RegionCuller regionCuller = new RegionCuller();
     private final BlockTextureArray blockTextures;
     private final BlockLightTextures blockLight = new BlockLightTextures();
     private final TerrainProgram solidProgram;
     private final TerrainProgram waterProgram;
     private final int emptyVertexArray;
-    // Draw commands for the current frame; the direct path issues the same commands one by one for A/B checks.
-    private final DrawCommands commands = new DrawCommands();
-    private int[] distinctBuffers = new int[8];
     private final IndirectDraws indirect;
     private final FarTerrainRenderer far;
     private final long startedAt = System.nanoTime();
@@ -85,11 +71,11 @@ public final class TerrainRenderer implements AutoCloseable {
 
     public TerrainRenderer(BlockTextureArray blockTextures, int regionEdge, long gpuBudgetBytes) {
         this.blockTextures = Objects.requireNonNull(blockTextures);
-        regionIndex = new RegionIndex(regionEdge);
         memoryBudget = new GpuMemoryBudget(gpuBudgetBytes);
         arenaBudget = new GpuMemoryBudget(gpuBudgetBytes);
         solidMeshes = new GpuMeshPool(memoryBudget);
         waterMeshes = new GpuMeshPool(memoryBudget);
+        draws = new TerrainDraws(regionEdge, solidMeshes, waterMeshes);
         solidArenas = new QuadArenas(
                 QuadArenas.OPENGL, QuadMesh.Format.SOLID.ints() * Integer.BYTES, ARENA_BYTES, arenaBudget);
         waterArenas = new QuadArenas(
@@ -115,10 +101,13 @@ public final class TerrainRenderer implements AutoCloseable {
     public void upload(ChunkPos position, ChunkMesh mesh) {
         Objects.requireNonNull(position);
         Objects.requireNonNull(mesh);
-        if (mesh.solid() != null) upload(solidMeshes, solidArenas, position, mesh.solid());
-        if (mesh.water() != null) upload(waterMeshes, waterArenas, position, mesh.water());
-        if (solidMeshes.get(position) != null || waterMeshes.get(position) != null) regionIndex.add(position);
-        else regionIndex.remove(position);
+        try {
+            if (mesh.solid() != null) upload(solidMeshes, solidArenas, position, mesh.solid());
+            if (mesh.water() != null) upload(waterMeshes, waterArenas, position, mesh.water());
+        } finally {
+            // The first layer may have been replaced even if the second upload failed.
+            draws.meshChanged(position);
+        }
     }
 
     /** Replaces the part only after the new records are on the GPU; on failure the previous mesh stays. */
@@ -207,7 +196,7 @@ public final class TerrainRenderer implements AutoCloseable {
         uploads.remove(Objects.requireNonNull(position));
         solidMeshes.remove(position);
         waterMeshes.remove(position);
-        regionIndex.remove(position);
+        draws.meshChanged(position);
     }
 
     /**
@@ -228,36 +217,8 @@ public final class TerrainRenderer implements AutoCloseable {
             throw new IllegalArgumentException("Camera position must be finite");
         if (!Float.isFinite(underwater) || underwater < 0 || underwater > 1)
             throw new IllegalArgumentException("Underwater visibility must be in [0, 1]");
-        long cullStarted = System.nanoTime();
-        frustum.set(viewProjection);
-        visibleChunks.clear();
-        regionCuller.cull(frustum, regionIndex, cameraX, cameraY, cameraZ, visibleChunks);
-        visibleSolids.clear();
-        visibleTranslucent.clear();
-        for (ChunkPos position : visibleChunks) {
-            if (solidMeshes.get(position) != null) visibleSolids.add(position);
-            GpuMesh solid = solidMeshes.get(position);
-            if (waterMeshes.get(position) != null
-                    || solid != null && solid.ranges().translucent() > 0) visibleTranslucent.add(position);
-        }
-        // Chunk-center ordering approximates back-to-front blending; overlapping translucent faces inside one chunk can
-        // still sort
-        // incorrectly.
-        translucentOrder.camera(cameraX, cameraY, cameraZ);
-        visibleTranslucent.sort(translucentOrder);
-        cullNanos = System.nanoTime() - cullStarted;
-        commands.clear();
-        addGroupedByBuffer(RenderLayer.OPAQUE, solidMeshes, visibleSolids);
-        addGroupedByBuffer(RenderLayer.CUTOUT, solidMeshes, visibleSolids);
-        for (ChunkPos position : visibleChunks) {
-            GpuMesh fluid = waterMeshes.get(position);
-            if (fluid != null) add(OPAQUE_FLUID_PASS, RenderLayer.OPAQUE, fluid, position);
-        }
-        for (ChunkPos position : visibleTranslucent) {
-            GpuMesh water = waterMeshes.get(position), solid = solidMeshes.get(position);
-            if (water != null) add(RenderLayer.TRANSLUCENT, water, position);
-            if (solid != null) add(TRANSLUCENT_SOLID_PASS, RenderLayer.TRANSLUCENT, solid, position);
-        }
+        long cullNanos = draws.prepare(viewProjection, cameraX, cameraY, cameraZ);
+        var commands = draws.commands();
         float time = (float) ((System.nanoTime() - startedAt) / 1e9 % 4096);
         blockTextures.bind(0);
         blockLight.bind();
@@ -282,14 +243,14 @@ public final class TerrainRenderer implements AutoCloseable {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
             glBindVertexArray(0);
         }
-        int visible = visibleChunks.size();
-        return new RenderStats(visible, regionIndex.size() - visible, calls, commands.draws(), cullNanos);
+        return new RenderStats(draws.visible(), draws.culled(), calls, commands.draws(), cullNanos);
     }
 
     /** Draws translucent terrain after the scene background is complete. */
     public int renderWater(Matrix4f viewProjection, double cameraX, double cameraY, double cameraZ, float underwater) {
         try {
-            if (!visibleTranslucent.isEmpty()) {
+            if (draws.hasTranslucent()) {
+                var commands = draws.commands();
                 blockTextures.bind(0);
                 blockLight.bind();
                 glBindVertexArray(emptyVertexArray);
@@ -324,41 +285,6 @@ public final class TerrainRenderer implements AutoCloseable {
         }
     }
 
-    /** Opaque and cutout order does not matter for blending, so draws are grouped to make one run per arena. */
-    private void addGroupedByBuffer(RenderLayer layer, GpuMeshPool pool, List<ChunkPos> positions) {
-        int distinct = 0;
-        for (ChunkPos position : positions) {
-            int buffer = pool.get(position).buffer();
-            int index = 0;
-            while (index < distinct && distinctBuffers[index] != buffer) index++;
-            if (index < distinct) continue;
-            if (distinct == distinctBuffers.length) distinctBuffers = Arrays.copyOf(distinctBuffers, distinct * 2);
-            distinctBuffers[distinct++] = buffer;
-        }
-        for (int index = 0; index < distinct; index++) {
-            int buffer = distinctBuffers[index];
-            for (ChunkPos position : positions) {
-                GpuMesh mesh = pool.get(position);
-                if (mesh.buffer() == buffer) add(layer, mesh, position);
-            }
-        }
-    }
-
-    private void add(RenderLayer layer, GpuMesh mesh, ChunkPos position) {
-        add(layer.ordinal(), layer, mesh, position);
-    }
-
-    private void add(int pass, RenderLayer layer, GpuMesh mesh, ChunkPos position) {
-        int quads = mesh.ranges().count(layer);
-        if (quads == 0) return;
-        commands.add(
-                pass,
-                mesh.buffer(),
-                (mesh.firstRecord() + mesh.ranges().first(layer)) * QuadMesh.VERTICES_PER_QUAD,
-                quads * QuadMesh.VERTICES_PER_QUAD,
-                position);
-    }
-
     /** Hands replaced or removed meshes to the arenas, which reuse their ranges once the GPU is done with them. */
     private void endFrame() {
         solidMeshes.drainDeletions(Integer.MAX_VALUE);
@@ -378,41 +304,6 @@ public final class TerrainRenderer implements AutoCloseable {
     /** False when {@code -Dvoxel.render.directDraw=true} asks for one GL call per draw, the A/B reference path. */
     static boolean multiDraw() {
         return !Boolean.getBoolean("voxel.render.directDraw");
-    }
-
-    static Comparator<ChunkPos> backToFront(double cameraX, double cameraY, double cameraZ) {
-        if (!Double.isFinite(cameraX) || !Double.isFinite(cameraY) || !Double.isFinite(cameraZ))
-            throw new IllegalArgumentException("Camera position must be finite");
-        BackToFront order = new BackToFront();
-        order.camera(cameraX, cameraY, cameraZ);
-        return order;
-    }
-
-    /** Farthest chunk centers first, ties broken by coordinates; reused every frame to avoid allocation. */
-    private static final class BackToFront implements Comparator<ChunkPos> {
-        private double x, y, z;
-
-        void camera(double x, double y, double z) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
-        }
-
-        @Override
-        public int compare(ChunkPos left, ChunkPos right) {
-            int distance = Double.compare(distanceSquared(right, x, y, z), distanceSquared(left, x, y, z));
-            if (distance != 0) return distance;
-            if (left.x() != right.x()) return Integer.compare(left.x(), right.x());
-            if (left.y() != right.y()) return Integer.compare(left.y(), right.y());
-            return Integer.compare(left.z(), right.z());
-        }
-    }
-
-    private static double distanceSquared(ChunkPos position, double x, double y, double z) {
-        double dx = (double) position.x() * Chunk.SIZE + Chunk.SIZE * .5 - x;
-        double dy = (double) position.y() * Chunk.SIZE + Chunk.SIZE * .5 - y;
-        double dz = (double) position.z() * Chunk.SIZE + Chunk.SIZE * .5 - z;
-        return dx * dx + dy * dy + dz * dz;
     }
 
     @Override
