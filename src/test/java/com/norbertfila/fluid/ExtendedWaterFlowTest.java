@@ -125,6 +125,33 @@ class ExtendedWaterFlowTest {
     }
 
     @Test
+    void editWakesDistantWaterAndLavaAcrossSectionCornersInOrder() {
+        var world = new World();
+        var lower = new BlockPos(-2, 15, -3);
+        var upper = new BlockPos(-2, 16, -3);
+        var other = new BlockPos(2, 16, 3);
+        var outside = new BlockPos(3, 16, 3);
+        for (var p : List.of(lower, upper, other))
+            world.putChunk(Coordinates.worldToChunk(p), Chunk.uniform(BlockId.AIR));
+        world.setBlock(lower, BlockId.LAVA, 64);
+        world.setBlock(upper, BlockId.WATER, 64);
+        world.setBlock(other, BlockId.LAVA, 64);
+        world.setBlock(outside, BlockId.WATER, 64);
+        var simulator = new FluidSimulator(world, 64, 2000, true);
+        simulator.onBlockChanged(new BlockPos(0, 15, 0), 0);
+
+        var updates = simulator.snapshot(0).updates().stream()
+                .map(FluidSnapshot.Update::position)
+                .toList();
+        assertTrue(updates.indexOf(lower) >= 0);
+        assertTrue(updates.indexOf(upper) > updates.indexOf(lower));
+        assertTrue(updates.indexOf(other) > updates.indexOf(upper));
+        // The last in-range donor wakes its neighbor, which must not extend the search again.
+        assertTrue(updates.contains(outside));
+        assertFalse(updates.contains(new BlockPos(4, 16, 3)));
+    }
+
+    @Test
     void remoteSupportEditChangesRoutesAndOrphanFlowStillDrains() {
         World world = floor();
         for (int cx = -1; cx <= 1; cx++)
