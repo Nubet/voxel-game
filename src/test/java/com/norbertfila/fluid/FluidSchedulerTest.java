@@ -134,6 +134,36 @@ class FluidSchedulerTest {
     }
 
     @Test
+    void cancellationsAndAccelerationKeepDeadlineCountsAndOrder() {
+        var scheduler = new FluidScheduler(2);
+        var fourth = new BlockPos(-8, -8, -8);
+        var fifth = new BlockPos(1, 0, 0);
+        for (var position : List.of(FIRST, SECOND, THIRD, fourth, fifth)) scheduler.schedule(position, 21);
+
+        scheduler.cancel(SECOND);
+        scheduler.cancel(fifth);
+        scheduler.schedule(THIRD, 19);
+        scheduler.schedule(SECOND, 21);
+        assertEquals(1, scheduler.dueUpdates(20));
+        assertEquals(4, scheduler.dueUpdates(21));
+        assertEquals(4, scheduler.oldestDueAge(23));
+        assertEquals(
+                List.of(THIRD, FIRST, fourth, SECOND),
+                scheduler.pending().stream()
+                        .map(FluidScheduler.PendingUpdate::position)
+                        .toList());
+
+        var executed = new ArrayList<BlockPos>();
+        assertEquals(2, scheduler.processDue(21, executed::add));
+        assertEquals(2, scheduler.dueUpdates(21));
+        scheduler.cancel(fourth);
+        assertEquals(1, scheduler.processDue(22, executed::add));
+        assertEquals(List.of(THIRD, FIRST, SECOND), executed);
+        assertEquals(0, scheduler.dueUpdates(Long.MAX_VALUE));
+        assertFalse(scheduler.hasDue(Long.MAX_VALUE));
+    }
+
+    @Test
     void failedUpdateIsRetriedWithoutLosingItsPlaceOrResettingTheBudget() {
         FluidScheduler scheduler = new FluidScheduler(1);
         scheduler.schedule(FIRST, 0);
