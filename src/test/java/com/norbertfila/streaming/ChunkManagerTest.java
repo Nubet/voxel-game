@@ -802,6 +802,46 @@ class ChunkManagerTest {
     }
 
     @Test
+    void publishesOnlyCompletedColumnsAndKeepsOlderCoverageImmutable() throws Exception {
+        var demand = new ViewDemand(1, -1, 1, ViewDemand.Shape.SQUARE);
+        var center = new ChunkPos(-3, 0, 7);
+        try (var manager = new ChunkManager(new World(), emptyGenerator(), demand)) {
+            manager.update(center);
+            var empty = manager.coverage();
+            assertEquals(27, manager.awaitGeneration(Duration.ofSeconds(2)));
+            var columns = new int[9];
+            int uploaded = 0;
+            while (uploaded < 27) {
+                for (var mesh : awaitMesh(manager).meshes()) {
+                    var before = manager.coverage();
+                    var pos = mesh.position();
+                    assertTrue(manager.markUploaded(mesh));
+                    var after = manager.coverage();
+                    int column = (pos.z() - center.z() + 1) * 3 + pos.x() - center.x() + 1;
+                    if (++columns[column] < 3) {
+                        assertSame(before, after);
+                    } else {
+                        assertFalse(before.drawn(pos.x(), pos.z()));
+                        assertTrue(after.drawn(pos.x(), pos.z()));
+                        assertTrue(after.revision() > before.revision());
+                    }
+                    uploaded++;
+                }
+            }
+
+            var full = manager.coverage();
+            manager.update(new ChunkPos(20, 0, 11));
+            for (int z = 6; z <= 8; z++) {
+                for (int x = -4; x <= -2; x++) {
+                    assertFalse(empty.drawn(x, z));
+                    assertTrue(full.drawn(x, z));
+                    assertFalse(manager.coverage().drawn(x, z));
+                }
+            }
+        }
+    }
+
+    @Test
     void columnCountsAsDrawnOnlyOnceEverySectionIsUploadedAndStopsAfterEviction() {
         try (ChunkManager manager =
                 new ChunkManager(new World(), emptyGenerator(), new ViewDemand(0, 0, 1, ViewDemand.Shape.SQUARE))) {
