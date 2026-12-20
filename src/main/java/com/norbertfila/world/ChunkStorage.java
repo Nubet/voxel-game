@@ -21,13 +21,13 @@ public final class ChunkStorage {
         this.hardLimit = hardLimit;
     }
 
-    public void put(ChunkPos position, Chunk chunk) {
+    public Chunk put(ChunkPos position, Chunk chunk) {
         Objects.requireNonNull(position);
         Objects.requireNonNull(chunk);
         if (!chunks.containsKey(position) && chunks.size() >= hardLimit) {
             throw new IllegalStateException("Chunk storage hard limit reached: " + hardLimit);
         }
-        chunks.put(position, chunk);
+        return chunks.put(position, chunk);
     }
 
     public Chunk get(ChunkPos position) {
