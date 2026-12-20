@@ -8,6 +8,43 @@ import org.junit.jupiter.api.Test;
 
 class LightProbeTest {
     @Test
+    void changingASectionInvalidatesEveryCachedColumnIncludingNegativeCoordinates() {
+        var world = groundBelowZero();
+        var sky = new SkyExposure(world);
+        var section = new ChunkPos(-1, 1, -2);
+        assertEquals(-1, sky.top(-16, -32).orElseThrow());
+        assertEquals(-1, sky.top(-1, -17).orElseThrow());
+        world.putChunk(section, Chunk.uniform(BlockId.STONE));
+        sky.onChunkChanged(section);
+        assertEquals(31, sky.top(-16, -32).orElseThrow());
+        assertEquals(31, sky.top(-1, -17).orElseThrow());
+        world.removeChunk(section);
+        sky.onChunkChanged(section);
+        assertTrue(sky.top(-16, -32).isEmpty());
+        assertTrue(sky.top(-1, -17).isEmpty());
+        world.putChunk(section, new Chunk());
+        sky.onChunkChanged(section);
+        assertEquals(-1, sky.top(-1, -17).orElseThrow());
+    }
+
+    @Test
+    void distantColumnsSharingACacheSlotNeverBorrowHeights() {
+        var world = new World();
+        var sky = new SkyExposure(world);
+        int top = WorldBounds.MAX_CHUNK_Y;
+        var near = new ChunkPos(-1, top, -1);
+        var far = new ChunkPos(63, top, -1);
+        world.putChunk(near, Chunk.uniform(BlockId.STONE));
+        world.putChunk(far, new Chunk());
+        world.putChunk(new ChunkPos(far.x(), top - 1, far.z()), Chunk.uniform(BlockId.STONE));
+        assertEquals(WorldBounds.MAX_Y_EXCLUSIVE - 1, sky.top(-1, -1).orElseThrow());
+        assertEquals(
+                WorldBounds.MAX_Y_EXCLUSIVE - 1 - Chunk.SIZE,
+                sky.top(64 * Chunk.SIZE - 1, -1).orElseThrow());
+        assertEquals(WorldBounds.MAX_Y_EXCLUSIVE - 1, sky.top(-1, -1).orElseThrow());
+    }
+
+    @Test
     void openSkyIsFullAndSealedRoomsAreDark() {
         var world = groundBelowZero();
         var probe = probe(world);
