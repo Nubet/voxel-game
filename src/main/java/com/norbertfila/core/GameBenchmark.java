@@ -174,9 +174,7 @@ public final class GameBenchmark {
                             profiler);
                     records = driver.records(runId, label, renderDistance, farDistance, workers, openStarted);
                 } finally {
-                    if (session.state() == GameSession.State.PLAYING) session.saveAndQuit();
-                    else if (session.state() == GameSession.State.LOADING) session.cancelLoading();
-                    loop.awaitStop(window, input, ui, settings, session);
+                    stopSession(session);
                 }
             } finally {
                 deleteWorld(entry.id());
@@ -212,6 +210,32 @@ public final class GameBenchmark {
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot write benchmark results", failure);
         }
+    }
+
+    /** A disposable benchmark world must never wait for input on the save error screen. */
+    static void stopSession(GameSession session) {
+        if (session.state() == GameSession.State.PLAYING) session.saveAndQuit();
+        else if (session.state() == GameSession.State.LOADING) session.cancelLoading();
+        Throwable saveFailure = null;
+        boolean interrupted = false;
+        try {
+            while (true) {
+                session.poll();
+                if (session.state() == GameSession.State.MENU) break;
+                if (session.state() == GameSession.State.SAVE_ERROR && saveFailure == null) {
+                    saveFailure = session.failure();
+                    session.discardChanges();
+                }
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException stopped) {
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+        if (saveFailure != null) throw new IllegalStateException("Benchmark world save failed", saveFailure);
     }
 
     private static List<BenchmarkScene> scenes(String value) {
