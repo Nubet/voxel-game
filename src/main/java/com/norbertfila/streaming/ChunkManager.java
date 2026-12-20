@@ -75,7 +75,7 @@ public final class ChunkManager implements AutoCloseable {
     // Sections with an uploaded mesh per chunk column, counted over the demanded height range; a column is drawn by
     // near terrain once every section of it is.
     private final Map<Long, Integer> drawnSections = new HashMap<>();
-    private long coverageRevision;
+    private long[] pendingCoverage;
     private Coverage coverage = Coverage.EMPTY;
     private final AtomicLong generationTokens = new AtomicLong();
     private final AtomicLong meshTokenSequence = new AtomicLong();
@@ -572,16 +572,29 @@ public final class ChunkManager implements AutoCloseable {
 
     private void sectionDrawn(ChunkPos position) {
         if (position.y() < viewDemand.minChunkY() || position.y() > viewDemand.maxChunkY()) return;
-        drawnSections.merge(columnKey(position.x(), position.z()), 1, Integer::sum);
-        coverageRevision++;
+        int count = drawnSections.merge(columnKey(position.x(), position.z()), 1, Integer::sum);
+        if (count == columnHeight()) updateCoverage(position, true);
     }
 
     private void sectionUndrawn(ChunkEntry entry) {
         ChunkPos position = entry.position();
         if (!entry.hasMesh() || position.y() < viewDemand.minChunkY() || position.y() > viewDemand.maxChunkY()) return;
-        drawnSections.computeIfPresent(
+        Integer remaining = drawnSections.computeIfPresent(
                 columnKey(position.x(), position.z()), (key, count) -> count > 1 ? count - 1 : null);
-        coverageRevision++;
+        if ((remaining == null ? 0 : remaining) == columnHeight() - 1) updateCoverage(position, false);
+    }
+
+    private int columnHeight() {
+        return viewDemand.maxChunkY() - viewDemand.minChunkY() + 1;
+    }
+
+    private void updateCoverage(ChunkPos position, boolean drawn) {
+        int index = coverage.index(position.x(), position.z());
+        if (index < 0) return;
+        // Published bits may still be read by the render thread.
+        if (pendingCoverage == null) pendingCoverage = coverage.bits().clone();
+        if (drawn) pendingCoverage[index >>> 6] |= 1L << index;
+        else pendingCoverage[index >>> 6] &= ~(1L << index);
     }
 
     // Multiplying by an odd constant is a bijection, so keys stay unique while x and z bits spread over the hash.
@@ -598,18 +611,21 @@ public final class ChunkManager implements AutoCloseable {
         ChunkPos center = viewDemand.center();
         int radius = hysteresisRadius;
         int minX = center.x() - radius, minZ = center.z() - radius, size = 2 * radius + 1;
-        if (coverage.revision() == coverageRevision
-                && coverage.minChunkX() == minX
-                && coverage.minChunkZ() == minZ
-                && coverage.size() == size) return coverage;
-        int sections = viewDemand.maxChunkY() - viewDemand.minChunkY() + 1;
-        long[] bits = new long[(size * size + 63) / 64];
-        for (int z = 0; z < size; z++)
-            for (int x = 0; x < size; x++) {
-                Integer drawn = drawnSections.get(columnKey(minX + x, minZ + z));
-                if (drawn != null && drawn >= sections) bits[(z * size + x) >>> 6] |= 1L << (z * size + x);
-            }
-        coverage = new Coverage(coverageRevision, minX, minZ, size, bits);
+        long[] bits;
+        if (coverage.minChunkX() == minX && coverage.minChunkZ() == minZ && coverage.size() == size) {
+            if (pendingCoverage == null) return coverage;
+            bits = pendingCoverage;
+        } else {
+            int sections = columnHeight();
+            bits = new long[(size * size + 63) / 64];
+            for (int z = 0; z < size; z++)
+                for (int x = 0; x < size; x++) {
+                    Integer drawn = drawnSections.get(columnKey(minX + x, minZ + z));
+                    if (drawn != null && drawn >= sections) bits[(z * size + x) >>> 6] |= 1L << (z * size + x);
+                }
+        }
+        pendingCoverage = null;
+        coverage = new Coverage(coverage.revision() + 1, minX, minZ, size, bits);
         return coverage;
     }
 
@@ -620,11 +636,14 @@ public final class ChunkManager implements AutoCloseable {
     public record Coverage(long revision, int minChunkX, int minChunkZ, int size, long[] bits) {
         public static final Coverage EMPTY = new Coverage(-1, 0, 0, 0, new long[0]);
 
-        public boolean drawn(int chunkX, int chunkZ) {
+        private int index(int chunkX, int chunkZ) {
             long x = (long) chunkX - minChunkX, z = (long) chunkZ - minChunkZ;
-            if (x < 0 || z < 0 || x >= size || z >= size) return false;
-            int index = (int) (z * size + x);
-            return (bits[index >>> 6] & 1L << index) != 0;
+            return x < 0 || z < 0 || x >= size || z >= size ? -1 : (int) (z * size + x);
+        }
+
+        public boolean drawn(int chunkX, int chunkZ) {
+            int index = index(chunkX, chunkZ);
+            return index >= 0 && (bits[index >>> 6] & 1L << index) != 0;
         }
     }
 
