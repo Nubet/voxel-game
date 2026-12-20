@@ -1,0 +1,52 @@
+package com.norbertfila.core;
+
+import com.norbertfila.diagnostics.JsonLine;
+
+final class RuntimeTelemetry {
+    private RuntimeTelemetry() {}
+
+    static JsonLine append(JsonLine record, WorldRuntime.Frame frame) {
+        var m = frame.metrics();
+        var s = m.streaming();
+        var far = m.far();
+        return record.put("session", frame.sessionId())
+                .put("tick", frame.tick())
+                .put("ready", frame.ready())
+                .put("paused", frame.paused())
+                .put("publishedAgeNs", System.nanoTime() - frame.publishedAt())
+                .put("x", frame.eye().x())
+                .put("y", frame.eye().y())
+                .put("z", frame.eye().z())
+                .put("residents", frame.residents().size())
+                .put("generated", s.generatedResults())
+                .put("generationNs", s.generationNanos())
+                .put("generationWaitNs", s.generationWaitNanos())
+                .put("generationPending", s.generationOutstanding())
+                .put("meshNs", s.meshNanos())
+                .put("meshWaitNs", s.meshWaitNanos())
+                .put("meshPending", s.meshOutstanding())
+                .put("remeshPending", s.pendingRemesh())
+                .put("discarded", s.discardedResults())
+                .put("failedJobs", s.failedJobs())
+                .put("outstandingAcks", m.outstandingAcks())
+                .put("oldestAckNs", m.oldestAckNanos())
+                .put("outstandingMeshBytes", m.outstandingMeshBytes())
+                .put("farDesired", far.desired())
+                .put("farFailed", far.failedBuilds())
+                .put("farTiles", far.resident())
+                .put("farPending", far.queued() + far.inFlight())
+                .put("farBuildNs", far.buildNanos())
+                .put("mobs", m.mobs())
+                .put("dirtyChunks", m.dirtyChunks())
+                .put("saveFailed", m.save().failed())
+                .put("savedRevision", m.save().savedRevision())
+                .put("saveNs", m.save().workerNanos())
+                .put("pendingWater", frame.pendingWater())
+                .put("tickNs", m.tickNanos())
+                .put("streamingNs", m.streamingNanos())
+                .put("lightNs", m.lightNanos())
+                .put("waterNs", m.waterNanos())
+                .put("mobNs", m.mobNanos())
+                .put("publishNs", m.publishNanos());
+    }
+}

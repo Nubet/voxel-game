@@ -25,8 +25,13 @@ final class JsonLogFormatter extends Formatter {
                 .put("logger", record.getLoggerName())
                 .put("thread", Thread.currentThread().getName())
                 .put("threadId", record.getLongThreadID())
-                .put("context", RuntimeContext.value())
-                .put("message", formatMessage(record));
+                .put("context", RuntimeContext.value());
+        Object[] params = record.getParameters();
+        if (params != null && params.length == 1 && params[0] instanceof JsonLine metrics) {
+            line.put("event", record.getMessage()).putObject("metrics", metrics);
+        } else {
+            line.put("message", formatMessage(record));
+        }
         if (record.getThrown() != null) {
             var trace = new StringWriter();
             record.getThrown().printStackTrace(new PrintWriter(trace));

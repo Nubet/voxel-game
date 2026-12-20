@@ -77,13 +77,12 @@ public final class GameBenchmark {
     private static final int PROFILER_CAPACITY = 1 << 17;
     private static final int GL_NVX_CURRENT_AVAILABLE_VIDMEM = 0x9049;
     private static final double NANO_TIME_COST_NS = nanoTimeCost();
-    private static final String RUN_ID = UUID.randomUUID().toString();
 
     public static boolean requested() {
         return System.getProperty("voxel.benchmark") != null;
     }
 
-    public void run() {
+    public void run(UUID runId) {
         List<BenchmarkScene> scenes = scenes(System.getProperty("voxel.benchmark"));
         int renderDistance = Integer.getInteger("voxel.benchmark.rd", 8);
         int farDistance = Integer.getInteger("voxel.benchmark.far", GameSettings.DEFAULT_FAR_DISTANCE);
@@ -173,7 +172,7 @@ public final class GameBenchmark {
                             settings,
                             driver,
                             profiler);
-                    records = driver.records(label, renderDistance, farDistance, workers, openStarted);
+                    records = driver.records(runId, label, renderDistance, farDistance, workers, openStarted);
                 } finally {
                     if (session.state() == GameSession.State.PLAYING) session.saveAndQuit();
                     else if (session.state() == GameSession.State.LOADING) session.cancelLoading();
@@ -491,7 +490,7 @@ public final class GameBenchmark {
         }
 
         List<BenchmarkRecord> records(
-                String label, int renderDistance, int farDistance, WorkerCounts workers, long openStarted) {
+                UUID runId, String label, int renderDistance, int farDistance, WorkerCounts workers, long openStarted) {
             int[] width = new int[1], height = new int[1];
             window.framebufferSize(width, height);
             if (completed.size() < scenes.size())
@@ -499,7 +498,7 @@ public final class GameBenchmark {
                         "Incomplete benchmark: " + completed.size() + " of " + scenes.size() + " scenes");
             return completed.stream()
                     .map(measurement -> measurement
-                            .record(label, renderDistance, farDistance, width[0], height[0], workers)
+                            .record(runId, label, renderDistance, farDistance, width[0], height[0], workers)
                             .put("hidden", !window.visible())
                             .put("frameRateLimit", settings.frameRate())
                             .put("openToPlayableS", (firstPlayable - openStarted) / 1e9))
@@ -623,7 +622,13 @@ public final class GameBenchmark {
         }
 
         BenchmarkRecord record(
-                String label, int renderDistance, int farDistance, int width, int height, WorkerCounts workers) {
+                UUID runId,
+                String label,
+                int renderDistance,
+                int farDistance,
+                int width,
+                int height,
+                WorkerCounts workers) {
             double seconds = measureNanos / 1e9;
             var record = new BenchmarkRecord()
                     .put("schema", 3)
@@ -634,7 +639,7 @@ public final class GameBenchmark {
                     .put("schedulerReadyCapacity", ChunkManager.READY_QUEUE_CAPACITY)
                     .put("nearUploadBudgetMs", GameLoop.NEAR_UPLOAD_NANOS / 1e6)
                     .put("farUploadBudgetMs", GameLoop.FAR_UPLOAD_NANOS / 1e6)
-                    .put("runId", RUN_ID)
+                    .put("runId", runId)
                     .put("revision", System.getProperty("voxel.benchmark.revision", "unknown"))
                     .put("dirty", System.getProperty("voxel.benchmark.dirty", "unknown"))
                     .put("seed", Long.getLong("voxel.benchmark.seed", SEED))
