@@ -365,12 +365,15 @@ public final class GameBenchmark {
                             && renderer.far().pendingUploads() == 0;
                     if (!drained) stableSince = -1;
                     else if (stableSince < 0) stableSince = now;
-                    if (drained && now - stableSince >= SETTLE_STABLE_NANOS) {
-                        current.settleNanos = stableSince - phaseStarted;
-                        enter(Phase.WARMUP, now);
-                    } else if (now - phaseStarted >= SETTLE_TIMEOUT_NANOS) {
-                        current.settleNanos = now - phaseStarted;
-                        current.settleTimedOut = true;
+                    boolean settled = drained && now - stableSince >= SETTLE_STABLE_NANOS;
+                    if (settled || now - phaseStarted >= SETTLE_TIMEOUT_NANOS) {
+                        current.settleNanos = (settled ? stableSince : now) - phaseStarted;
+                        current.settleTimedOut = !settled;
+                        if (sceneIndex == 0) {
+                            // Initialize management beans and driver queries outside the first recorded frame.
+                            Counters.sample(runtime, state, renderer);
+                            nvxAvailableKb();
+                        }
                         enter(Phase.WARMUP, now);
                     }
                 }
@@ -432,6 +435,7 @@ public final class GameBenchmark {
             }
             var metrics = state.metrics();
             var streaming = metrics.streaming();
+            var memory = renderer.memoryStats();
             System.out.printf(
                     Locale.ROOT,
                     "[soak] t=%.0f rd=%d heapAfterGcMB=%.1f chunkMB=%.1f residents=%d farTiles=%d farQueued=%d"
@@ -449,8 +453,8 @@ public final class GameBenchmark {
                     streaming.pendingRemesh(),
                     uploadQueue,
                     metrics.outstandingAcks(),
-                    megabytes(renderer.memoryStats().allocated()),
-                    megabytes(renderer.memoryStats().arenaBytes()),
+                    megabytes(memory.allocated()),
+                    megabytes(memory.arenaBytes()),
                     megabytes(renderer.far().gpuBytes()),
                     Thread.activeCount());
         }
@@ -868,6 +872,7 @@ public final class GameBenchmark {
             long chunkBytes) {
         static Counters sample(WorldRuntime runtime, WorldRuntime.Frame state, TerrainRenderer renderer) {
             var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+            var memory = renderer.memoryStats();
             long gcCount = 0, gcMillis = 0;
             for (GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
                 gcCount += Math.max(0, collector.getCollectionCount());
@@ -887,9 +892,9 @@ public final class GameBenchmark {
                             .getProcessCpuTime(),
                     gcCount,
                     gcMillis,
-                    renderer.memoryStats().allocated(),
-                    renderer.memoryStats().arenaBytes(),
-                    renderer.memoryStats().arenas(),
+                    memory.allocated(),
+                    memory.arenaBytes(),
+                    memory.arenas(),
                     state.metrics().movementWaitingTicks(),
                     state.metrics().estimatedChunkBytes());
         }
