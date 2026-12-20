@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.norbertfila.world.*;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ExtendedWaterFlowTest {
@@ -105,6 +107,21 @@ class ExtendedWaterFlowTest {
         assertTrue(missing.contains(new ChunkPos(1, 0, 0)));
         assertEquals(1, world.residentCount());
         assertFalse(world.isChunkRequested(new ChunkPos(1, 0, 0)));
+    }
+
+    @Test
+    void overlappingDonorSearchesKeepAllMissingChunksInDiscoveryOrder() {
+        var world = floor();
+        set(world, 13, 1, 12, WaterState.SOURCE);
+        set(world, 12, 1, 13, WaterState.SOURCE);
+        var target = new BlockPos(12, 1, 12);
+        var missing = new LinkedHashSet<ChunkPos>();
+
+        assertEquals(FluidFlowRules.UNAVAILABLE, FluidFlowRules.nextState(world, target, missing, true));
+        assertEquals(List.of(new ChunkPos(1, 0, 0), new ChunkPos(0, 0, 1)), List.copyOf(missing));
+
+        for (ChunkPos position : missing) world.putChunk(position, Chunk.uniform(BlockId.STONE));
+        assertEquals(1, next(world, 12, 12));
     }
 
     @Test

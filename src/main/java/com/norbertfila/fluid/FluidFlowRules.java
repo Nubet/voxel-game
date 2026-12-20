@@ -8,8 +8,6 @@ import com.norbertfila.world.PlantRules;
 import com.norbertfila.world.WaterState;
 import com.norbertfila.world.World;
 import com.norbertfila.world.WorldBounds;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Set;
 
 final class FluidFlowRules {
@@ -80,6 +78,7 @@ final class FluidFlowRules {
 
         int best = WaterState.MAX_DISTANCE + 1;
         boolean unknown = false;
+        DropSearch routes = null;
         for (int direction = 0; direction < DX.length; direction++) {
             BlockPos neighbor = offset(position, DX[direction], 0, DZ[direction]);
             int state = read(world, neighbor, missing, fluid);
@@ -90,58 +89,73 @@ final class FluidFlowRules {
             int below = read(world, offset(neighbor, 0, -1, 0), missing, fluid);
             if (below == UNAVAILABLE) unknown = true;
             // A donor that can continue downward must not feed a horizontal sheet.
-            if (below == BLOCKED || below == WaterState.SOURCE) {
-                if (!extended || feedsDirection(world, neighbor, direction ^ 1, missing, fluid))
-                    best = Math.min(best, distance);
+            if (below != BLOCKED && below != WaterState.SOURCE) continue;
+            if (extended) {
+                if (routes == null) routes = new DropSearch(world, position, missing, fluid);
+                if (!routes.feeds(direction)) continue;
             }
+            best = Math.min(best, distance);
         }
         if (unknown || !missing.isEmpty()) return UNAVAILABLE;
         return best <= WaterState.MAX_DISTANCE ? best : WaterState.EMPTY;
     }
 
-    private static boolean feedsDirection(
-            World world, BlockPos donor, int targetDirection, Set<ChunkPos> missing, byte fluid) {
-        int[] scores = new int[DX.length];
-        Map<BlockPos, Integer> samples = new HashMap<>();
-        int best = Integer.MAX_VALUE;
-        for (int direction = 0; direction < DX.length; direction++) {
-            BlockPos next = offset(donor, DX[direction], 0, DZ[direction]);
-            scores[direction] = dropDistance(world, next, donor, 1, missing, samples, fluid);
-            best = Math.min(best, scores[direction]);
-        }
-        return scores[targetDirection] == best;
-    }
+    private static final class DropSearch {
+        private static final int RANGE = 4;
+        // A donor is one step from the recipient, then its routes extend up to four more.
+        private static final int RADIUS = RANGE + 1;
+        private static final int WIDTH = RADIUS * 2 + 1;
+        private static final byte STOP = 1, DROP = 2, OPEN = 3;
 
-    private static int dropDistance(
-            World world,
-            BlockPos position,
-            BlockPos previous,
-            int depth,
-            Set<ChunkPos> missing,
-            Map<BlockPos, Integer> samples,
-            byte fluid) {
-        int state = cachedRead(world, position, missing, samples, fluid);
-        if (state == BLOCKED || state == UNAVAILABLE || state == WaterState.SOURCE) return Integer.MAX_VALUE;
-        int below = cachedRead(world, offset(position, 0, -1, 0), missing, samples, fluid);
-        if (below == WaterState.EMPTY || below > WaterState.SOURCE) return depth;
-        if (below == UNAVAILABLE || depth == 4) return Integer.MAX_VALUE;
-        int best = Integer.MAX_VALUE;
-        for (int direction = 0; direction < DX.length; direction++) {
-            BlockPos next = offset(position, DX[direction], 0, DZ[direction]);
-            if (next != null && !next.equals(previous))
-                best = Math.min(best, dropDistance(world, next, position, depth + 1, missing, samples, fluid));
-        }
-        return best;
-    }
+        private final World world;
+        private final BlockPos origin;
+        private final Set<ChunkPos> missing;
+        private final byte fluid;
+        private final byte[] cells = new byte[WIDTH * WIDTH];
 
-    private static int cachedRead(
-            World world, BlockPos position, Set<ChunkPos> missing, Map<BlockPos, Integer> samples, byte fluid) {
-        if (position == null) return BLOCKED;
-        Integer known = samples.get(position);
-        if (known != null) return known;
-        int value = read(world, position, missing, fluid);
-        samples.put(position, value);
-        return value;
+        DropSearch(World world, BlockPos origin, Set<ChunkPos> missing, byte fluid) {
+            this.world = world;
+            this.origin = origin;
+            this.missing = missing;
+            this.fluid = fluid;
+        }
+
+        boolean feeds(int donor) {
+            int target = Integer.MAX_VALUE;
+            int best = Integer.MAX_VALUE;
+            for (int direction = 0; direction < DX.length; direction++) {
+                int distance = distance(DX[donor] + DX[direction], DZ[donor] + DZ[direction], direction, 1);
+                if (direction == (donor ^ 1)) target = distance;
+                best = Math.min(best, distance);
+            }
+            return target == best;
+        }
+
+        private int distance(int dx, int dz, int incoming, int depth) {
+            int index = (dz + RADIUS) * WIDTH + dx + RADIUS;
+            byte cell = cells[index];
+            if (cell == 0) {
+                cell = classify(offset(origin, dx, 0, dz));
+                cells[index] = cell;
+            }
+            if (cell == DROP) return depth;
+            if (cell == STOP || depth == RANGE) return Integer.MAX_VALUE;
+            int best = Integer.MAX_VALUE;
+            for (int direction = 0; direction < DX.length; direction++) {
+                if (direction == (incoming ^ 1)) continue;
+                best = Math.min(best, distance(dx + DX[direction], dz + DZ[direction], direction, depth + 1));
+            }
+            return best;
+        }
+
+        // Cache each cell with its support, preserving the order in which missing chunks are recorded.
+        private byte classify(BlockPos position) {
+            int state = read(world, position, missing, fluid);
+            if (state == BLOCKED || state == UNAVAILABLE || state == WaterState.SOURCE) return STOP;
+            int below = read(world, offset(position, 0, -1, 0), missing, fluid);
+            if (below == WaterState.EMPTY || below > WaterState.SOURCE) return DROP;
+            return below == UNAVAILABLE ? STOP : OPEN;
+        }
     }
 
     private static int read(World world, BlockPos position, Set<ChunkPos> missing, byte fluid) {
