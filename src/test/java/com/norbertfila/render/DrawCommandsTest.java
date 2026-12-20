@@ -51,6 +51,18 @@ class DrawCommandsTest {
     }
 
     @Test
+    void aSecondPassSkipsTheUploadUntilAnotherDrawIsAppended() {
+        var commands = new DrawCommands();
+        var position = new ChunkPos(-3, 10, 4);
+        commands.add(0, 7, 0, 6, position);
+        assertTrue(commands.changedSinceLastUpload());
+        assertFalse(commands.changedSinceLastUpload());
+        commands.add(1, 7, 6, 12, position);
+        assertTrue(commands.changedSinceLastUpload());
+        assertFalse(commands.changedSinceLastUpload());
+    }
+
+    @Test
     void growsBeyondItsInitialCapacity() {
         var commands = new DrawCommands();
         for (int draw = 0; draw < 5_000; draw++)
