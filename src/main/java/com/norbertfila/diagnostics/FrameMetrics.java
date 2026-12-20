@@ -4,7 +4,7 @@ import java.util.Arrays;
 
 public final class FrameMetrics {
     private static final double REPORT_INTERVAL_SECONDS = 1.0;
-    private static final int DEFAULT_WINDOW_SIZE = 240;
+    private static final int DEFAULT_WINDOW_SIZE = 4096;
 
     private int chunks;
     private final int vertices;
@@ -17,6 +17,10 @@ public final class FrameMetrics {
     private double frameSeconds;
     private int frameSamples;
     private int frameIndex;
+    private boolean sorted;
+    private double maxFrameMillis;
+    private int over16Ms;
+    private int over33Ms;
     private long uploadBytes;
     private long uploadNanos;
     private int uploadQueueDepth;
@@ -53,7 +57,12 @@ public final class FrameMetrics {
     public void recordFrame(double deltaSeconds) {
         frameCount++;
         frameSeconds += deltaSeconds;
-        frameMillis[frameIndex] = deltaSeconds * 1000.0;
+        double millis = deltaSeconds * 1000.0;
+        frameMillis[frameIndex] = millis;
+        sorted = false;
+        maxFrameMillis = Math.max(maxFrameMillis, millis);
+        if (millis > 16) over16Ms++;
+        if (millis > 33) over33Ms++;
         frameIndex = (frameIndex + 1) % frameMillis.length;
         if (frameSamples < frameMillis.length) frameSamples++;
     }
@@ -133,15 +142,35 @@ public final class FrameMetrics {
                 height);
     }
 
-    public void reportIfDue(double nowSeconds, int width, int height, String hardware) {
+    public JsonLine reportIfDue(double nowSeconds, int width, int height, String hardware) {
         double elapsedSeconds = nowSeconds - reportStartSeconds;
-        if (elapsedSeconds < REPORT_INTERVAL_SECONDS) return;
+        if (elapsedSeconds < REPORT_INTERVAL_SECONDS) return null;
         PerformanceReport report = snapshot(width, height, hardware);
         overlaySnapshot = new OverlaySnapshot(
                 report.averageFps(),
                 averageFrameTimeMillis(),
                 report.p95FrameMillis(),
                 simulationSeconds == 0 ? 0 : observedTicks / simulationSeconds);
+        var event = new JsonLine()
+                .put("intervalSeconds", elapsedSeconds)
+                .put("frames", frameCount)
+                .put("frameSamples", frameSamples)
+                .put("fps", report.averageFps())
+                .put("tps", overlaySnapshot.tps())
+                .put("frameP50Ms", report.p50FrameMillis())
+                .put("frameP95Ms", report.p95FrameMillis())
+                .put("frameP99Ms", report.p99FrameMillis())
+                .put("frameMaxMs", maxFrameMillis)
+                .put("over16Ms", over16Ms)
+                .put("over33Ms", over33Ms)
+                .put("width", width)
+                .put("height", height)
+                .put("visible", visible)
+                .put("culled", culled)
+                .put("drawCalls", drawCalls)
+                .put("uploadBytes", uploadBytes)
+                .put("uploadNs", uploadNanos)
+                .put("uploadQueue", uploadQueueDepth);
         observedTicks = 0;
         simulationSeconds = 0;
         if (debug) {
@@ -170,6 +199,8 @@ public final class FrameMetrics {
         frameSeconds = 0.0;
         frameSamples = 0;
         frameIndex = 0;
+        maxFrameMillis = 0;
+        over16Ms = over33Ms = 0;
         uploadBytes = 0;
         uploadNanos = 0;
         uploadQueueDepth = 0;
@@ -180,6 +211,7 @@ public final class FrameMetrics {
         workerCount = 0;
         workerQueueDepth = 0;
         reportStartSeconds = nowSeconds;
+        return event;
     }
 
     public void reportIfDue(double nowSeconds) {
@@ -188,8 +220,11 @@ public final class FrameMetrics {
 
     private double percentile(double quantile) {
         if (frameSamples == 0) return 0.0;
-        System.arraycopy(frameMillis, 0, sortedMillis, 0, frameSamples);
-        Arrays.sort(sortedMillis, 0, frameSamples);
+        if (!sorted) {
+            System.arraycopy(frameMillis, 0, sortedMillis, 0, frameSamples);
+            Arrays.sort(sortedMillis, 0, frameSamples);
+            sorted = true;
+        }
         int index = Math.min(frameSamples - 1, Math.max(0, (int) Math.ceil(quantile * frameSamples) - 1));
         return sortedMillis[index];
     }

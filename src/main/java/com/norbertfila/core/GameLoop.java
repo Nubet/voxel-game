@@ -5,6 +5,7 @@ import static org.lwjgl.opengl.GL46C.*;
 import com.norbertfila.chat.ChatHistory;
 import com.norbertfila.chat.ChatLink;
 import com.norbertfila.commands.GameCommands;
+import com.norbertfila.diagnostics.DiagnosticsLog;
 import com.norbertfila.diagnostics.FrameMetrics;
 import com.norbertfila.diagnostics.FrameProfiler;
 import com.norbertfila.diagnostics.FrameProfiler.Segment;
@@ -84,8 +85,12 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.locks.LockSupport;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public final class GameLoop {
+    private static final Logger LOG = DiagnosticsLog.logger(GameLoop.class);
+    private final boolean telemetry = Boolean.parseBoolean(System.getProperty("voxel.telemetry", "true"));
     private final SkinManager skins;
 
     public GameLoop() {
@@ -888,7 +893,11 @@ public final class GameLoop {
             frameStarted = frameEnded;
             metrics.recordFrame(frameDelta);
             if (state != null) metrics.recordSimulation(state.tick(), state.paused(), now);
-            metrics.reportIfDue(now, width[0], height[0], hardware);
+            var report = metrics.reportIfDue(now, width[0], height[0], hardware);
+            if (report != null && telemetry) {
+                if (state != null) RuntimeTelemetry.append(report, state);
+                LOG.log(Level.FINE, "frame", report);
+            }
             if (driver != null && driver.frameCompleted(runtime, state, stats, uploads.queueDepth()))
                 return Exit.BACK_TO_MENU;
         }

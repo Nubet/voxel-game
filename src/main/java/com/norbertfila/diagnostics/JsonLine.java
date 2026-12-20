@@ -2,7 +2,7 @@ package com.norbertfila.diagnostics;
 
 import java.util.HexFormat;
 
-/** A single flat diagnostics record. String fields cannot introduce line breaks or extra fields. */
+/** A single diagnostics record. String fields cannot introduce line breaks or extra fields. */
 public final class JsonLine {
     private final StringBuilder data = new StringBuilder("{");
 
@@ -10,6 +10,18 @@ public final class JsonLine {
         key(key);
         if (value == null) data.append("null");
         else quote(value);
+        return this;
+    }
+
+    public JsonLine put(String key, boolean value) {
+        key(key);
+        data.append(value);
+        return this;
+    }
+
+    JsonLine putObject(String key, JsonLine value) {
+        key(key);
+        data.append(value.data).append('}');
         return this;
     }
 

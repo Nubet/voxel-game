@@ -249,41 +249,12 @@ public final class HeadlessBenchmark {
     }
 
     private JsonLine metrics(String name, WorldRuntime.Frame frame) {
-        var m = frame.metrics();
-        var s = m.streaming();
-        var far = m.far();
-        return event(name)
-                .put("session", frame.sessionId())
-                .put("tick", frame.tick())
-                .put("x", frame.eye().x())
-                .put("y", frame.eye().y())
-                .put("z", frame.eye().z())
+        return RuntimeTelemetry.append(event(name), frame)
                 .put("allocatedBytes", initialAllocation < 0 ? -1 : allocatedBytes() - initialAllocation)
                 .put("spawnReadyNs", spawnNanos)
                 .put("settledNs", settledNanos)
-                .put("residents", frame.residents().size())
-                .put("generated", s.generatedResults())
-                .put("generationNs", s.generationNanos())
-                .put("generationWaitNs", s.generationWaitNanos())
-                .put("generationPending", s.generationOutstanding())
-                .put("meshNs", s.meshNanos())
-                .put("meshWaitNs", s.meshWaitNanos())
-                .put("meshPending", s.meshOutstanding())
-                .put("remeshPending", s.pendingRemesh())
-                .put("discarded", s.discardedResults())
                 .put("acceptedCpuMeshes", accepted)
-                .put("meshBytes", bytes)
-                .put("farTiles", far.resident())
-                .put("farPending", far.queued() + far.inFlight())
-                .put("farBuildNs", far.buildNanos())
-                .put("mobs", m.mobs())
-                .put("pendingWater", frame.pendingWater())
-                .put("tickNs", m.tickNanos())
-                .put("streamingNs", m.streamingNanos())
-                .put("lightNs", m.lightNanos())
-                .put("waterNs", m.waterNanos())
-                .put("mobNs", m.mobNanos())
-                .put("publishNs", m.publishNanos());
+                .put("meshBytes", bytes);
     }
 
     private static long allocatedBytes() {
