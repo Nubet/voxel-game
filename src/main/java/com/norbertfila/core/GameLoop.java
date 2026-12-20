@@ -91,7 +91,7 @@ import java.util.logging.Logger;
 
 public final class GameLoop {
     private static final Logger LOG = DiagnosticsLog.logger(GameLoop.class);
-    private final boolean telemetry = Boolean.parseBoolean(System.getProperty("voxel.telemetry", "true"));
+    private final boolean telemetry = RuntimeTelemetry.enabled();
     private final SkinManager skins;
 
     public GameLoop() {
@@ -883,7 +883,7 @@ public final class GameLoop {
             profiler.mark(Segment.SWAP);
             limitFrameRate(frameStarted, settings.frameRate());
             long frameEnded = System.nanoTime();
-            profiler.endFrame(frameEnded - frameStarted);
+            profiler.endFrame(frameStarted, frameEnded);
             frameStarted = frameEnded;
             metrics.recordFrame(frameDelta);
             if (state != null) metrics.recordSimulation(state.tick(), state.paused(), now);
@@ -891,6 +891,7 @@ public final class GameLoop {
             if (report != null && telemetry) {
                 if (state != null) RuntimeTelemetry.append(report, state);
                 LOG.log(Level.FINE, "frame", report);
+                profiler.recordReport(System.nanoTime() - frameEnded);
             }
             if (driver != null && driver.frameCompleted(runtime, state, stats, uploads.queueDepth()))
                 return Exit.BACK_TO_MENU;
