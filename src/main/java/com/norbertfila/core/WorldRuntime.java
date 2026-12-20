@@ -30,6 +30,7 @@ import com.norbertfila.light.LightSample;
 import com.norbertfila.lod.FarTerrainStreamer;
 import com.norbertfila.lod.FarTerrainTile;
 import com.norbertfila.meshing.LayeredMesher;
+import com.norbertfila.meshing.WaterMesher;
 import com.norbertfila.mob.Mob;
 import com.norbertfila.mob.MobCensus;
 import com.norbertfila.mob.MobDeathEvent;
@@ -439,6 +440,7 @@ public final class WorldRuntime implements AutoCloseable {
                             demand.horizontalRadius() + ChunkManager.UNLOAD_MARGIN,
                             workers);
                     FarTerrainStreamer far = new FarTerrainStreamer(generator, world.changes(), workers.far())) {
+                if (mesher instanceof WaterMesher) chunks.skipEmptyInitialUploadsExcept(initialView);
                 boolean[] viewReady = {false}, poseReady = {false};
                 WorldEdit plantEdits = new WorldEdit(world, FAR_TILE_SIZE);
                 chunks.setChunkLifecycleListener(position -> {

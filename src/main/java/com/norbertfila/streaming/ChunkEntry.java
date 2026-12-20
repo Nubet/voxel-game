@@ -60,6 +60,15 @@ public final class ChunkEntry {
         chunkRevision = revision;
     }
 
+    /** Complete a new residency with no GPU data. Later edits still follow the normal upload path. */
+    void completeEmptyMesh() {
+        if (state != ChunkState.GENERATED) throw new IllegalStateException("Expected a newly generated section");
+        beginMeshing(chunkRevision);
+        readyCpu(chunkRevision);
+        uploaded(meshRevision);
+        everUploaded = true;
+    }
+
     public boolean beginMeshing(long revision) {
         if (revision < chunkRevision || (state != ChunkState.GENERATED && state != ChunkState.RESIDENT_GPU))
             return false;

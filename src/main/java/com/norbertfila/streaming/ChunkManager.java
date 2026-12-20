@@ -51,6 +51,7 @@ public final class ChunkManager implements AutoCloseable {
     private final WorldGenerator generator;
     private final LayeredMesher mesher;
     private final ViewDemand viewDemand;
+    private ChunkPos requiredUpload;
     private int hysteresisRadius;
     private final ChunkScheduler<ChunkData> generationScheduler;
     private final ChunkScheduler<ChunkMesh> meshingScheduler;
@@ -81,7 +82,8 @@ public final class ChunkManager implements AutoCloseable {
     private final World.NeighborChange neighborChange = this::neighborChanged;
     private Consumer<ChunkPos> chunkLifecycleListener = ignored -> {};
     private long acceptedRemeshes;
-    private long generatedResults, meshResults, discardedResults, skippedMeshInputs, waterOnlyMeshes, failedJobs;
+    private long generatedResults, meshResults, discardedResults, failedJobs;
+    private long skippedMeshInputs, emptySections, waterOnlyMeshes;
     private final Latency generationLatency = new Latency(), visibleLatency = new Latency();
 
     public Metrics metrics() {
@@ -108,6 +110,7 @@ public final class ChunkManager implements AutoCloseable {
                 visibleLatency.snapshot(),
                 generationScheduler.metadataEntries() + meshingScheduler.metadataEntries(),
                 skippedMeshInputs,
+                emptySections,
                 waterOnlyMeshes,
                 generationScheduler.timings(),
                 meshingScheduler.timings(),
@@ -139,6 +142,7 @@ public final class ChunkManager implements AutoCloseable {
             LatencyTotals visibleLatency,
             int schedulerMetadata,
             long skippedMeshInputs,
+            long emptySections,
             long waterOnlyMeshes,
             ChunkScheduler.Timings generationTimings,
             ChunkScheduler.Timings meshTimings,
@@ -164,6 +168,15 @@ public final class ChunkManager implements AutoCloseable {
         LatencyTotals snapshot() {
             return new LatencyTotals(count, total, max);
         }
+    }
+
+    /**
+     * Skip the first upload of all-air sections. The renderer must reconcile evictions by residency
+     * token, including reloads at the same position. The initial view always needs a real acknowledgement.
+     */
+    public void skipEmptyInitialUploadsExcept(ChunkPos initialView) {
+        world.assertOwner();
+        requiredUpload = Objects.requireNonNull(initialView);
     }
 
     public void setChunkLifecycleListener(Consumer<ChunkPos> listener) {
@@ -351,7 +364,17 @@ public final class ChunkManager implements AutoCloseable {
             chunkLifecycleListener.accept(outcome.position());
             entry.generated(chunk.revision());
             generationLatency.record(System.nanoTime() - entry.requestedAt());
-            pendingRemesh.put(outcome.position(), ChunkMesh.ALL);
+            if (requiredUpload != null
+                    && !requiredUpload.equals(outcome.position())
+                    && chunk.uniformBlock() == BlockId.AIR) {
+                pendingRemesh.remove(outcome.position());
+                pendingEdits.remove(outcome.position());
+                entry.completeEmptyMesh();
+                sectionDrawn(outcome.position());
+                emptySections++;
+            } else {
+                pendingRemesh.put(outcome.position(), ChunkMesh.ALL);
+            }
             generated++;
         }
 
