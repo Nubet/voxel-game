@@ -2,6 +2,7 @@ package com.norbertfila.core;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.norbertfila.diagnostics.SimulationMetrics;
 import com.norbertfila.generation.*;
 import com.norbertfila.generation.ChunkData;
 import com.norbertfila.interaction.BlockInteraction;
@@ -11,6 +12,7 @@ import com.norbertfila.items.ItemSystem;
 import com.norbertfila.items.ToolContext;
 import com.norbertfila.meshing.WaterMesher;
 import com.norbertfila.persistence.TestWorlds;
+import com.norbertfila.persistence.world.WorldIo;
 import com.norbertfila.persistence.world.WorldStateCodec;
 import com.norbertfila.player.Inventory;
 import com.norbertfila.player.PlayerController;
@@ -20,9 +22,11 @@ import com.norbertfila.player.visual.PlayerAppearance;
 import com.norbertfila.player.visual.model.ModelVariant;
 import com.norbertfila.player.visual.model.PlayerModel.Part;
 import com.norbertfila.streaming.ViewDemand;
+import com.norbertfila.streaming.WorkerCounts;
 import com.norbertfila.world.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -32,6 +36,40 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class WorldRuntimeTest {
+    @Test
+    void loadingSamplesWorldMetricsEverySixtyPublicationsWhileGameTimeIsFrozen() throws Exception {
+        var terrain = new Flat();
+        var save = TestWorlds.prepare(directory.resolve("metrics.vxl"), terrain.seed(), terrain.generatorVersion());
+        var samples = new ArrayList<SimulationMetrics>();
+        var done = new CountDownLatch(1);
+        try (var io = new WorldIo();
+                var runtime = new WorldRuntime(
+                        terrain,
+                        new WaterMesher(),
+                        new ViewDemand(0, 0, 1, ViewDemand.Shape.SQUARE),
+                        save,
+                        io,
+                        WorkerCounts.DEFAULT,
+                        (world, frame) -> {
+                            samples.add(frame.metrics());
+                            if (samples.size() == 61) {
+                                world.requestStop();
+                                done.countDown();
+                            }
+                        })) {
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertEquals(0, runtime.frame().tick());
+        }
+        var first = samples.getFirst();
+        assertNotNull(first.fluid());
+        for (var sample : samples.subList(1, 60)) {
+            assertSame(first.fluid(), sample.fluid());
+            assertEquals(first.estimatedChunkBytes(), sample.estimatedChunkBytes());
+        }
+        assertNotSame(first.fluid(), samples.getLast().fluid());
+        assertEquals(0, samples.getLast().fluid().sampledTick());
+    }
+
     @Test
     void weatherStopsOnPauseIgnoresTimeCommandsAndContinuesAfterSave() throws Exception {
         Path save = directory.resolve("weather.vxl");
