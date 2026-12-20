@@ -1,11 +1,37 @@
 package com.norbertfila.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
 class FrameMetricsTest {
+    @Test
+    void reportsOneWindowAtATimeWithUncappedSlowFrameCounts() {
+        var metrics = new FrameMetrics(0, 0, 0, false, 0, 2);
+        metrics.recordFrame(.07);
+        metrics.recordUploads(25, 2, 32);
+        assertEquals(70, metrics.p95FrameMillis());
+        assertNull(metrics.reportIfDue(.9, 20, 10, "gpu"));
+        metrics.recordFrame(.02);
+        metrics.recordFrame(.01);
+        metrics.recordUploads(10, 4, 8);
+        metrics.recordCulling(4, 6, 2);
+        var first = metrics.reportIfDue(1, 20, 10, "gpu").toString();
+        assertTrue(first.contains("\"frames\":3,\"frameSamples\":2"));
+        assertTrue(first.contains("\"frameP95Ms\":20.0"));
+        assertTrue(first.contains("\"frameMaxMs\":70.0,\"over16Ms\":2,\"over33Ms\":1"));
+        assertTrue(first.contains("\"visible\":4,\"culled\":6,\"drawCalls\":2"));
+        assertTrue(first.contains("\"uploadBytes\":35,\"uploadNs\":40,\"uploadQueue\":4"));
+        assertNull(metrics.reportIfDue(1, 20, 10, "gpu"));
+        metrics.recordFrame(.005);
+        var second = metrics.reportIfDue(2, 20, 10, "gpu").toString();
+        assertTrue(second.contains("\"frames\":1,\"frameSamples\":1"));
+        assertTrue(second.contains("\"frameMaxMs\":5.0,\"over16Ms\":0,\"over33Ms\":0"));
+        assertTrue(second.contains("\"uploadBytes\":0,\"uploadNs\":0,\"uploadQueue\":0"));
+    }
+
     @Test
     void overlayRetainsCompletedWindowAndMeasuresTicksIndependentlyFromFrames() {
         var metrics = new FrameMetrics(0, 0, 0, false, 0);

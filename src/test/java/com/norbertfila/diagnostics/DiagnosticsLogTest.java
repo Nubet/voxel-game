@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -21,6 +22,23 @@ import org.junit.jupiter.api.io.TempDir;
 class DiagnosticsLogTest {
     @TempDir
     Path root;
+
+    @Test
+    void recordsStructuredEventsWithTheSameRunIdAsRegularMessages() throws IOException {
+        String run;
+        try (var log = new DiagnosticsLog(root.toString())) {
+            run = log.runId().toString();
+            var logger = DiagnosticsLog.logger(getClass());
+            logger.log(Level.FINE, "frame", new JsonLine().put("fps", 120).put("paused", false));
+            logger.log(Level.INFO, "count {0}", 3);
+        }
+        try (var files = Files.list(root)) {
+            var lines = Files.readAllLines(files.findFirst().orElseThrow());
+            assertTrue(lines.stream().allMatch(line -> line.contains("\"runId\":\"" + run + "\"")));
+            assertTrue(lines.get(1).endsWith("\"event\":\"frame\",\"metrics\":{\"fps\":120,\"paused\":false}}"));
+            assertTrue(lines.get(2).contains("\"message\":\"count 3\""));
+        }
+    }
 
     @Test
     @Timeout(10)
