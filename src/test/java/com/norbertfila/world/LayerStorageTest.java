@@ -1,12 +1,52 @@
 package com.norbertfila.world;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 class LayerStorageTest {
+    @Test
+    void firstEditOfUniformStorageOnlyMaterializesTheChangedLayer() {
+        for (byte fill : new byte[] {BlockId.AIR, BlockId.STONE, BlockId.LAVA}) {
+            var storage = LayerStorage.uniform(fill);
+            long before = storage.estimatedBytes();
+            var expected = new byte[Chunk.BLOCK_BYTES];
+            Arrays.fill(expected, fill);
+            assertArrayEquals(expected, storage.toBlocks());
+            assertEquals(Byte.toUnsignedInt(fill), storage.uniformBlock());
+            assertThrows(IllegalArgumentException.class, () -> storage.set(15, 15, 15, (byte) 88));
+            storage.set(15, 15, 15, BlockId.DIRT);
+            expected[expected.length - 1] = BlockId.DIRT;
+            assertArrayEquals(expected, storage.toBlocks());
+            assertEquals(-1, storage.uniformBlock());
+            storage.set(15, 15, 15, fill);
+            storage.compactLayers();
+            assertEquals(Byte.toUnsignedInt(fill), storage.uniformBlock());
+            assertEquals(before, storage.estimatedBytes());
+        }
+    }
+
+    @Test
+    void parsingLayerRangesValidatesAllIdsAndNeverAliasesTheSource() {
+        byte[] source = new byte[Chunk.BLOCK_BYTES];
+        for (int i = 0; i < source.length; i += LayerStorage.LAYER_BLOCKS) {
+            source[i] = BlockId.STONE;
+            source[i + LayerStorage.LAYER_BLOCKS - 1] = BlockId.LAVA;
+        }
+        var storage = LayerStorage.fromBlocks(source);
+        var expected = source.clone();
+        Arrays.fill(source, BlockId.AIR);
+        assertArrayEquals(expected, storage.toBlocks());
+        source[source.length - 1] = 88;
+        assertThrows(IllegalArgumentException.class, () -> LayerStorage.fromBlocks(source));
+        Arrays.fill(source, (byte) 88);
+        assertThrows(IllegalArgumentException.class, () -> LayerStorage.fromBlocks(source));
+    }
+
     @Test
     void storesUniformAndDenseLayersIndependently() {
         byte[] blocks = new byte[Chunk.BLOCK_BYTES];

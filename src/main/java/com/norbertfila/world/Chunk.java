@@ -5,7 +5,7 @@ import java.util.BitSet;
 public final class Chunk {
     public static final int SIZE = 16;
     public static final int BLOCK_BYTES = SIZE * SIZE * SIZE;
-    private LayerStorage data = new LayerStorage();
+    private final LayerStorage data;
     // Zero metadata means a source for either fluid and no fluid for every other block.
     private byte[] waterData;
     private int flowingBlocks;
@@ -24,7 +24,9 @@ public final class Chunk {
         invalidateMesh();
     }
 
-    public Chunk() {}
+    public Chunk() {
+        this(new LayerStorage());
+    }
 
     public static Chunk fromBlocks(byte[] source) {
         Chunk chunk = new Chunk(LayerStorage.fromBlocks(source));
