@@ -30,6 +30,35 @@ class SmallWaterBodyClassifierTest {
     }
 
     @Test
+    void pageEvictionCannotConnectIsolatedPoolsToTheOcean() {
+        var classifier = new SmallWaterBodyClassifier((x, z) -> z == -17 && (x == -1 || x >= 511));
+        for (int i = 0; i < 3; i++) {
+            assertEquals(WaterKind.LAKE, classifier.classify(-1, -17));
+            assertEquals(WaterKind.OCEAN, classifier.classify(511, -17));
+        }
+    }
+
+    @Test
+    void theSearchStopsAtTheWorldBoundaryAndAtExactlyOneColumnAboveTheLimit() {
+        var shore = new SmallWaterBodyClassifier((x, z) -> z == 0 && x >= 0 && x <= 1024);
+        assertEquals(WaterKind.OCEAN, shore.classify(0, 0));
+        var edge = new SmallWaterBodyClassifier((x, z) -> false);
+        assertEquals(WaterKind.OCEAN, edge.classify(Integer.MIN_VALUE, -1));
+        assertEquals(WaterKind.OCEAN, edge.classify(0, Integer.MAX_VALUE));
+    }
+
+    @Test
+    void abortedSearchLeavesNoPartialResultsOrVisitedPositions() {
+        var calls = new AtomicInteger();
+        var classifier = new SmallWaterBodyClassifier((x, z) -> {
+            if (calls.incrementAndGet() == 12) throw new java.util.concurrent.CancellationException();
+            return z == 0 && x >= 0;
+        });
+        assertThrows(java.util.concurrent.CancellationException.class, () -> classifier.classify(0, 0));
+        assertEquals(WaterKind.OCEAN, classifier.classify(0, 0));
+    }
+
+    @Test
     void sizeLimitAndWorkerOrderDoNotChangeClassification() {
         var classifier = new SmallWaterBodyClassifier((x, z) -> x >= -32 && x < 0 && z >= -32 && z < 0 || x >= 32);
         IntStream.range(0, 64).parallel().forEach(i -> {
