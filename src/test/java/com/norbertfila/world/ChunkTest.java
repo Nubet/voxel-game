@@ -8,6 +8,47 @@ import org.junit.jupiter.api.Test;
 
 class ChunkTest {
     @Test
+    void onlySectionsWithPlantsHoldAnIndex() {
+        var chunk = new Chunk();
+        chunk.set(7, 5, 1, BlockId.STONE);
+        long baseline = chunk.estimatedBytes();
+        chunk.set(7, 5, 1, BlockId.SNOW_LAYER);
+        assertEquals(baseline + Chunk.BLOCK_BYTES / Byte.SIZE, chunk.estimatedBytes());
+        chunk.set(7, 5, 1, BlockId.STONE);
+        assertEquals(baseline, chunk.estimatedBytes());
+    }
+
+    @Test
+    void plantCandidatesMatchFullScansAfterGenerationAndEdits() {
+        var blocks = new byte[Chunk.BLOCK_BYTES];
+        for (int i = 0; i < blocks.length; i++) {
+            if (BlockId.isValid((byte) i)) blocks[i] = (byte) i;
+        }
+        Chunk mixed = Chunk.fromBlocks(blocks);
+        for (var chunk : new Chunk[] {new Chunk(), Chunk.uniform(BlockId.SNOW_LAYER), mixed}) {
+            assertPlantCandidates(chunk);
+            for (int y = 0; y < Chunk.SIZE; y++) {
+                for (int z = 0; z < Chunk.SIZE; z++) {
+                    chunk.set(0, y, z, BlockId.TORCH);
+                    chunk.set(15, y, z, BlockId.STONE);
+                }
+            }
+            assertPlantCandidates(chunk);
+        }
+    }
+
+    private static void assertPlantCandidates(Chunk chunk) {
+        int next = chunk.nextPlant(0);
+        for (int i = 0; i < Chunk.BLOCK_BYTES; i++) {
+            byte block = chunk.get(i % Chunk.SIZE, i / LayerStorage.LAYER_BLOCKS, i / Chunk.SIZE % Chunk.SIZE);
+            if (!PlantRules.isPlant(block)) continue;
+            assertEquals(i, next);
+            next = chunk.nextPlant(i + 1);
+        }
+        assertEquals(-1, next);
+    }
+
+    @Test
     void readsAndWritesAllCornerCoordinates() {
         Chunk chunk = new Chunk();
 

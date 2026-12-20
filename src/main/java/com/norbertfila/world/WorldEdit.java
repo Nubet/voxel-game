@@ -106,38 +106,33 @@ public final class WorldEdit {
             if (x < Integer.MIN_VALUE || x > Integer.MAX_VALUE || z < Integer.MIN_VALUE || z > Integer.MAX_VALUE)
                 continue;
             var neighbor = new ChunkPos((int) x, loaded.y(), (int) z);
-            if (world.hasChunk(neighbor)) validatePlantsIn(neighbor, 0, Chunk.SIZE, dirty);
+            validatePlantsIn(neighbor, 0, Chunk.SIZE, dirty);
             if (loaded.y() < Integer.MAX_VALUE) {
                 var aboveNeighbor = new ChunkPos((int) x, loaded.y() + 1, (int) z);
-                if (world.hasChunk(aboveNeighbor)) validatePlantsIn(aboveNeighbor, 0, 1, dirty);
+                validatePlantsIn(aboveNeighbor, 0, 1, dirty);
             }
         }
         if (loaded.y() < Integer.MAX_VALUE) {
             ChunkPos above = new ChunkPos(loaded.x(), loaded.y() + 1, loaded.z());
-            if (world.hasChunk(above)) validatePlantsIn(above, 0, 1, dirty);
+            validatePlantsIn(above, 0, 1, dirty);
         }
         if (loaded.y() > Integer.MIN_VALUE) {
             var below = new ChunkPos(loaded.x(), loaded.y() - 1, loaded.z());
-            if (world.hasChunk(below)) validatePlantsIn(below, Chunk.SIZE - 1, Chunk.SIZE, dirty);
+            validatePlantsIn(below, Chunk.SIZE - 1, Chunk.SIZE, dirty);
         }
         return List.copyOf(dirty);
     }
 
     private void validatePlantsIn(ChunkPos chunkPos, int minY, int maxY, Set<ChunkPos> dirty) {
         Chunk chunk = world.getChunk(chunkPos);
-        int uniform = chunk.uniformBlock();
-        if (uniform >= 0 && !PlantRules.isPlant((byte) uniform)) return;
-        for (int y = minY; y < maxY; y++)
-            for (int z = 0; z < Chunk.SIZE; z++)
-                for (int x = 0; x < Chunk.SIZE; x++) {
-                    if (!PlantRules.isPlant(chunk.get(x, y, z))) continue;
-                    BlockPos position = new BlockPos(
-                            Math.toIntExact((long) chunkPos.x() * Chunk.SIZE + x),
-                            Math.toIntExact((long) chunkPos.y() * Chunk.SIZE + y),
-                            Math.toIntExact((long) chunkPos.z() * Chunk.SIZE + z));
-                    if (PlantRules.unsupported(world, position))
-                        dirty.addAll(setBlock(position, BlockId.AIR).dirtyChunks());
-                }
+        if (chunk == null) return;
+        int end = maxY * LayerStorage.LAYER_BLOCKS;
+        for (int i = chunk.nextPlant(minY * LayerStorage.LAYER_BLOCKS); i >= 0 && i < end; i = chunk.nextPlant(i + 1)) {
+            var local = new BlockPos(i % Chunk.SIZE, i / LayerStorage.LAYER_BLOCKS, i / Chunk.SIZE % Chunk.SIZE);
+            var position = Coordinates.chunkLocalToWorld(chunkPos, local);
+            if (PlantRules.unsupported(world, position))
+                dirty.addAll(setBlock(position, BlockId.AIR).dirtyChunks());
+        }
     }
 
     private long revision(BlockPos position) {

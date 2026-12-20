@@ -1,5 +1,7 @@
 package com.norbertfila.world;
 
+import java.util.BitSet;
+
 public final class Chunk {
     public static final int SIZE = 16;
     public static final int BLOCK_BYTES = SIZE * SIZE * SIZE;
@@ -8,6 +10,7 @@ public final class Chunk {
     private byte[] waterData;
     private int flowingBlocks;
     private int waterBlocks;
+    private BitSet plants;
     private ChunkSnapshot snapshot;
     private long revision;
     private long meshDependencyRevision;
@@ -25,13 +28,20 @@ public final class Chunk {
 
     public static Chunk fromBlocks(byte[] source) {
         Chunk chunk = new Chunk(LayerStorage.fromBlocks(source));
-        for (byte block : source) if (BlockId.isFluid(Byte.toUnsignedInt(block))) chunk.waterBlocks++;
+        for (int i = 0; i < source.length; i++) {
+            if (BlockId.isFluid(Byte.toUnsignedInt(source[i]))) chunk.waterBlocks++;
+            if (PlantRules.isPlant(source[i])) chunk.addPlant(i);
+        }
         return chunk;
     }
 
     public static Chunk uniform(byte block) {
         Chunk chunk = new Chunk(LayerStorage.uniform(block));
         if (BlockId.isFluid(Byte.toUnsignedInt(block))) chunk.waterBlocks = BLOCK_BYTES;
+        if (PlantRules.isPlant(block)) {
+            chunk.plants = new BitSet(BLOCK_BYTES);
+            chunk.plants.set(0, BLOCK_BYTES);
+        }
         return chunk;
     }
 
@@ -46,6 +56,16 @@ public final class Chunk {
 
     public boolean containsWater() {
         return waterBlocks > 0;
+    }
+
+    private void addPlant(int index) {
+        if (plants == null) plants = new BitSet(BLOCK_BYTES);
+        plants.set(index);
+    }
+
+    /** Next candidate for support validation, in the same Y/Z/X order as the block array. */
+    int nextPlant(int from) {
+        return plants == null ? -1 : plants.nextSetBit(from);
     }
 
     public byte get(int x, int y, int z) {
@@ -75,6 +95,11 @@ public final class Chunk {
         waterBlocks += (BlockId.isFluid(Byte.toUnsignedInt(value)) ? 1 : 0)
                 - (BlockId.isFluid(Byte.toUnsignedInt(old)) ? 1 : 0);
         data.set(x, y, z, value);
+        if (PlantRules.isPlant(value)) addPlant(index);
+        else if (plants != null && PlantRules.isPlant(old)) {
+            plants.clear(index);
+            if (plants.isEmpty()) plants = null;
+        }
         if (waterData != null) {
             flowingBlocks += (next != 0 ? 1 : 0) - (previous != 0 ? 1 : 0);
             waterData[index] = next;
@@ -130,7 +155,10 @@ public final class Chunk {
     }
 
     public long estimatedBytes() {
-        return data.estimatedBytes() + (waterData == null ? 0 : waterData.length) + (tints == null ? 0 : tints.length);
+        return data.estimatedBytes()
+                + (waterData == null ? 0 : waterData.length)
+                + (tints == null ? 0 : tints.length)
+                + (plants == null ? 0 : plants.size() / Byte.SIZE);
     }
 
     /** Bytes of block and water arrays held only by the cached meshing snapshot. */
